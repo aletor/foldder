@@ -1,4 +1,3 @@
-import { applyCineImageStudioResult } from "./cine-engine";
 import { libraryMaster } from "./cine-library";
 import {
   makeCineId,
@@ -13,6 +12,7 @@ import {
   type CinePinnedReference,
   type CineScene,
   type CineUnresolvedMention,
+  type CineVideoPlan,
 } from "./cine-types";
 
 function chaptersOf(data: CineNodeData): CineChapter[] {
@@ -320,6 +320,7 @@ export function chapterSceneBlocked(data: CineNodeData, chapterId: string, scene
   if (!chapter || !universe) return null;
   const pending = chapter.unresolvedMentions.filter((mention) => mention.sceneIds.includes(scene.id));
   if (pending.length) return `Falta asociar: ${pending.map((mention) => mention.name).join(", ")}`;
+  if (chapter.script.scriptMode === "technical" && chapter.approvals.planning !== "approved") return "La planificación técnica todavía no está aprobada";
   for (const id of scene.characters) {
     const character = universe.characters.find((item) => item.id === id);
     if (!character || !libraryMaster(character).assetId) return `Falta la imagen de ${character?.name || "un personaje"}`;
@@ -401,43 +402,155 @@ export function commitChapterView(root: CineNodeData, view: CineNodeData, chapte
   }));
 }
 
+export type OriginFrameDelivery = {
+  chapterId?: string;
+  sceneId: string;
+  role: CineFrame["role"];
+  /** Imagen que había al empezar. Solo se compara si `baselineKnown`. */
+  baselineAssetId?: string;
+  baselineKnown?: boolean;
+  assetId: string;
+  s3Key?: string;
+  mode: "generate" | "edit";
+  prompt?: string;
+  negativePrompt?: string;
+};
+
+export type OriginVideoDelivery = {
+  chapterId?: string;
+  sceneId: string;
+  baselineVideoAssetId?: string;
+  baselineKnown?: boolean;
+  plan: CineVideoPlan;
+};
+
+function patchOriginScene(data: CineNodeData, chapterId: string | undefined, sceneId: string, map: (scene: CineScene) => CineScene): CineNodeData {
+  const apply = (scenes: CineScene[]): CineScene[] | null => {
+    if (!scenes.some((scene) => scene.id === sceneId)) return null;
+    return scenes.map((scene) => scene.id === sceneId ? map(scene) : scene);
+  };
+  if (chapterId) {
+    if (!chaptersOf(data).some((chapter) => chapter.id === chapterId)) return data;
+    return replaceChapters(data, chaptersOf(data).map((chapter) => {
+      if (chapter.id !== chapterId) return chapter;
+      const scenes = apply(chapter.scenes);
+      return scenes ? { ...chapter, scenes } : chapter;
+    }));
+  }
+  const scenes = apply(data.scenes);
+  return scenes ? { ...data, scenes } : data;
+}
+
+function assetVersion(assetId: string, s3Key?: string, note?: string): CineAssetVersion {
+  return { id: makeCineId("cine_version"), assetId, s3Key, source: "generate", note, createdAt: new Date().toISOString() };
+}
+
+export function deliverOriginFrame(data: CineNodeData, delivery: OriginFrameDelivery): CineNodeData {
+  return patchOriginScene(data, delivery.chapterId, delivery.sceneId, (scene) => {
+    const frame = scene.frames[delivery.role];
+    const current = frame?.imageAssetId || undefined;
+    const baseline = delivery.baselineAssetId || undefined;
+    const diverged = Boolean(delivery.baselineKnown) && current !== baseline;
+    if (diverged) {
+      if (!frame) return scene;
+      return {
+        ...scene,
+        frames: {
+          ...scene.frames,
+          [delivery.role]: { ...frame, versions: [...(frame.versions ?? []), assetVersion(delivery.assetId, delivery.s3Key, "alternativa")] },
+        },
+      };
+    }
+    const existing = frame ?? {
+      id: makeCineId("cine_frame"),
+      role: delivery.role,
+      prompt: delivery.prompt || "",
+      negativePrompt: delivery.negativePrompt,
+      status: "draft" as const,
+    };
+    const frameChanged = Boolean(existing.imageAssetId && existing.imageAssetId !== delivery.assetId);
+    const remembered = frameChanged && existing.imageAssetId ? assetVersion(existing.imageAssetId, existing.imageS3Key) : undefined;
+    const nextFrame: CineFrame = {
+      ...existing,
+      prompt: delivery.prompt || existing.prompt,
+      negativePrompt: delivery.negativePrompt || existing.negativePrompt,
+      imageAssetId: delivery.mode === "generate" ? delivery.assetId : existing.imageAssetId,
+      imageS3Key: delivery.mode === "generate" ? delivery.s3Key : existing.imageS3Key,
+      editedImageAssetId: delivery.mode === "edit" ? delivery.assetId : existing.editedImageAssetId,
+      editedImageS3Key: delivery.mode === "edit" ? delivery.s3Key : existing.editedImageS3Key,
+      approvedImageAssetId: existing.approvedImageAssetId,
+      approvedImageS3Key: existing.approvedImageS3Key,
+      status: existing.status === "approved" && frameChanged ? "generated" : delivery.mode === "edit" ? "edited" : "generated",
+      versions: remembered ? [...(existing.versions ?? []), remembered] : existing.versions,
+    };
+    return {
+      ...scene,
+      frames: { ...scene.frames, [delivery.role]: nextFrame },
+      status: delivery.role === "single" ? "frame_generated" : scene.status,
+      video: scene.video,
+      videoOutdated: frameChanged && scene.video?.videoAssetId ? true : scene.videoOutdated,
+      approvals: frameChanged
+        ? { ...scene.approvals, frames: "pending", video: scene.video?.videoAssetId ? "pending" : scene.approvals?.video }
+        : scene.approvals,
+    };
+  });
+}
+
+export function deliverOriginVideo(data: CineNodeData, delivery: OriginVideoDelivery): CineNodeData {
+  return patchOriginScene(data, delivery.chapterId, delivery.sceneId, (scene) => {
+    const current = scene.video?.videoAssetId || undefined;
+    const baseline = delivery.baselineVideoAssetId || undefined;
+    const incoming = delivery.plan.videoAssetId;
+    const diverged = Boolean(delivery.baselineKnown) && current !== baseline;
+    if (diverged) {
+      if (!incoming || !scene.video || incoming === current) return scene;
+      return {
+        ...scene,
+        video: { ...scene.video, versions: [...(scene.video.versions ?? []), assetVersion(incoming, delivery.plan.videoS3Key, "alternativa")] },
+      };
+    }
+    const remembered = current && incoming && current !== incoming ? assetVersion(current, scene.video?.videoS3Key) : undefined;
+    return {
+      ...scene,
+      video: {
+        ...delivery.plan,
+        sceneId: scene.id,
+        approvedVideoAssetId: scene.video?.approvedVideoAssetId ?? delivery.plan.approvedVideoAssetId,
+        approvedVideoS3Key: scene.video?.approvedVideoS3Key ?? delivery.plan.approvedVideoS3Key,
+        versions: remembered ? [...(scene.video?.versions ?? []), remembered] : scene.video?.versions ?? delivery.plan.versions,
+      },
+      status: delivery.plan.status === "generated" || delivery.plan.status === "prepared" ? "ready_for_video" : scene.status,
+    };
+  });
+}
+
+export function markOriginFrameStatus(data: CineNodeData, input: { chapterId?: string; sceneId: string; role: CineFrame["role"]; status: CineFrame["status"]; prompt?: string; negativePrompt?: string }): CineNodeData {
+  return patchOriginScene(data, input.chapterId, input.sceneId, (scene) => {
+    const existing = scene.frames[input.role] ?? {
+      id: makeCineId("cine_frame"),
+      role: input.role,
+      prompt: input.prompt || "",
+      negativePrompt: input.negativePrompt,
+      status: "draft" as const,
+    };
+    return { ...scene, frames: { ...scene.frames, [input.role]: { ...existing, status: input.status } } };
+  });
+}
+
 export function applyImageResultToChapter(data: CineNodeData, session: CineImageStudioSession, result: CineImageStudioResult): CineNodeData {
   if (!session.chapterId || session.kind !== "frame" || !session.sceneId || !result.assetId) return data;
-  const chapter = chaptersOf(data).find((item) => item.id === session.chapterId);
-  if (!chapter) return data;
-  const before = chapter.scenes.find((scene) => scene.id === session.sceneId);
-  const projected = projectChapterStudio(data, session.chapterId);
-  const applied = applyCineImageStudioResult(projected, session, result);
-  const scene = applied.scenes.find((item) => item.id === session.sceneId);
-  if (!scene) return data;
-  const role = session.frameRole || "single";
-  const previousFrame = before?.frames[role];
-  const remembered = previousFrame?.imageAssetId && previousFrame.imageAssetId !== result.assetId
-    ? {
-        id: makeCineId("cine_version"),
-        assetId: previousFrame.imageAssetId,
-        s3Key: previousFrame.imageS3Key,
-        source: "generate" as const,
-        createdAt: new Date().toISOString(),
-      }
-    : undefined;
-  const currentFrame = scene.frames[role];
-  const nextFrame = currentFrame
-    ? { ...currentFrame, versions: remembered ? [...(previousFrame?.versions ?? []), remembered] : currentFrame.versions }
-    : currentFrame;
-  const frameChanged = Boolean(previousFrame?.imageAssetId && previousFrame.imageAssetId !== result.assetId);
-  const nextScene: CineScene = {
-    ...scene,
-    frames: { ...scene.frames, [role]: nextFrame ? { ...nextFrame, status: previousFrame?.status === "approved" && frameChanged ? "generated" : nextFrame.status } : nextFrame },
-    videoOutdated: frameChanged && Boolean(before?.video?.videoAssetId) ? true : before?.videoOutdated,
-    approvals: frameChanged
-      ? { ...scene.approvals, frames: "pending", video: before?.video?.videoAssetId ? "pending" : scene.approvals?.video }
-      : scene.approvals,
-    video: before?.video,
-  };
-  return replaceChapters(data, chaptersOf(data).map((item) => item.id === session.chapterId
-    ? { ...item, scenes: item.scenes.map((candidate) => candidate.id === nextScene.id ? nextScene : candidate) }
-    : item));
+  return deliverOriginFrame(data, {
+    chapterId: session.chapterId,
+    sceneId: session.sceneId,
+    role: session.frameRole || "single",
+    baselineAssetId: session.baselineAssetId,
+    baselineKnown: session.baselineAssetId !== undefined,
+    assetId: result.assetId,
+    s3Key: result.s3Key,
+    mode: result.mode,
+    prompt: result.promptUsed || session.prompt,
+    negativePrompt: result.negativePromptUsed || session.negativePrompt,
+  });
 }
 
 export function chapterProgress(chapter: CineChapter): { shots: number; duration: number; frames: number; videos: number } {

@@ -106,7 +106,8 @@ import { StudioNodePortal } from "./studio-node/studio-node-architecture";
 import { CineProductionChoice } from "./cine/CineProductionChoice";
 import { CineSeriesStudio } from "./cine/CineSeriesStudio";
 import { chooseCineSeriesProduction, commitCineIndividualProduction, convertCineIndividualToSeries } from "./cine-series-setup";
-import { applyChapterAnalysis, chapterSceneBlocked, commitChapterView, projectChapterStudio } from "./cine-chapters";
+import { applyChapterAnalysis, chapterSceneBlocked, commitChapterView, deliverOriginFrame, deliverOriginVideo, markOriginFrameStatus, projectChapterStudio } from "./cine-chapters";
+import { interpretChapter } from "./cine-script";
 import { saveFrameAsReusableReference } from "./cine-library";
 import { libraryMaster, libraryPromptScope, type LibraryGenerateRequest } from "./cine-library";
 import { geminiGenerateWithServerProgress } from "@/lib/gemini-generate-stream-client";
@@ -183,6 +184,8 @@ export type CineStudioProps = {
   onCommitAnalysis?: (analysis: CineAnalysisResult) => void;
   sceneBlocked?: (scene: CineScene) => string | null;
   onSaveApprovedFrame?: (scene: CineScene, role: CineFrame["role"]) => void;
+  scriptMode?: "literary" | "technical" | "mixed";
+  onInterpretTechnical?: () => void;
 };
 
 const aspectRatios: CineAspectRatio[] = ["16:9", "9:16", "1:1", "4:5", "2.39:1"];
@@ -781,29 +784,29 @@ function CineStoryboardHero({ scene }: { scene: CineScene }) {
   return <CineStoryboardFrameImage frame={scene.frames.single} label="Frame único" />;
 }
 
-function useCineMutations(data: CineNodeData, onChange: (next: CineNodeData) => void, nodeId: string, brainConnected?: boolean, onCommitAnalysis?: (analysis: CineAnalysisResult) => void) {
+function useCineMutations(latestRef: { current: CineNodeData }, onChange: (next: CineNodeData) => void, nodeId: string, brainConnected?: boolean, onCommitAnalysis?: (analysis: CineAnalysisResult) => void) {
   const commit = (producer: (draft: CineNodeData) => CineNodeData) => {
-    const next = producer(data);
+    const next = producer(latestRef.current);
     onChange(updated({ ...next, status: nextStatus(next) }));
   };
 
   return {
     commit,
 	    analyze(script: string) {
-	      const analysis = analyzeCineScript(script, { mode: data.visualDirection.mode, visualDirection: data.visualDirection });
+	      const analysis = analyzeCineScript(script, { mode: latestRef.current.visualDirection.mode, visualDirection: latestRef.current.visualDirection });
 	      if (onCommitAnalysis) {
 	        onCommitAnalysis(analysis);
 	        return;
 	      }
-	      onChange(updated(applyCineAnalysisToData({ ...data, manualScript: script }, analysis)));
+	      onChange(updated(applyCineAnalysisToData({ ...latestRef.current, manualScript: script }, analysis)));
 	    },
 	    createStoryboard(script: string) {
-	      const analysis = analyzeCineScript(script, { mode: data.visualDirection.mode, visualDirection: data.visualDirection });
+	      const analysis = analyzeCineScript(script, { mode: latestRef.current.visualDirection.mode, visualDirection: latestRef.current.visualDirection });
 	      if (onCommitAnalysis) {
 	        onCommitAnalysis(analysis);
 	        return;
 	      }
-	      onChange(updated({ ...applyCineAnalysisToData({ ...data, manualScript: script }, analysis), status: "storyboard_ready" }));
+	      onChange(updated({ ...applyCineAnalysisToData({ ...latestRef.current, manualScript: script }, analysis), status: "storyboard_ready" }));
 	    },
     useConnectedScript(sourceText: string, sourceNodeId?: string) {
       commit((draft) => ({
@@ -864,12 +867,12 @@ function useCineMutations(data: CineNodeData, onChange: (next: CineNodeData) => 
       }));
     },
     duplicateCharacter(id: string) {
-      const source = data.characters.find((item) => item.id === id);
+      const source = latestRef.current.characters.find((item) => item.id === id);
       if (!source) return;
       commit((draft) => ({ ...draft, characters: [...draft.characters, { ...source, id: makeCineId("cine_character"), name: `${source.name} copia`, isLocked: false }] }));
     },
     duplicateBackground(id: string) {
-      const source = data.backgrounds.find((item) => item.id === id);
+      const source = latestRef.current.backgrounds.find((item) => item.id === id);
       if (!source) return;
       commit((draft) => ({ ...draft, backgrounds: [...draft.backgrounds, { ...source, id: makeCineId("cine_background"), name: `${source.name} copia`, isLocked: false }] }));
     },
@@ -880,7 +883,7 @@ function useCineMutations(data: CineNodeData, onChange: (next: CineNodeData) => 
       commit((draft) => ({ ...draft, backgrounds: draft.backgrounds.filter((item) => item.id !== id), scenes: draft.scenes.map((scene) => scene.backgroundId === id ? { ...scene, backgroundId: undefined } : scene) }));
     },
     prepareFrame(sceneId: string, role: CineFrame["role"]) {
-      const frame = createCineFrameDraft({ data, sceneId, frameRole: role, cineNodeId: nodeId, brainConnected });
+      const frame = createCineFrameDraft({ data: latestRef.current, sceneId, frameRole: role, cineNodeId: nodeId, brainConnected });
       commit((draft) => ({
         ...draft,
         scenes: draft.scenes.map((scene) => {
@@ -894,17 +897,17 @@ function useCineMutations(data: CineNodeData, onChange: (next: CineNodeData) => 
       }));
     },
     prepareAllSceneFrames(sceneId: string) {
-      const scene = data.scenes.find((item) => item.id === sceneId);
+      const scene = latestRef.current.scenes.find((item) => item.id === sceneId);
       if (!scene) return;
       const roles: CineFrame["role"][] = scene.framesMode === "start_end" ? ["start", "end"] : ["single"];
-      const frames = Object.fromEntries(roles.map((role) => [role, createCineFrameDraft({ data, sceneId, frameRole: role, cineNodeId: nodeId, brainConnected })]));
+      const frames = Object.fromEntries(roles.map((role) => [role, createCineFrameDraft({ data: latestRef.current, sceneId, frameRole: role, cineNodeId: nodeId, brainConnected })]));
       commit((draft) => ({
         ...draft,
         scenes: draft.scenes.map((item) => item.id === sceneId ? { ...item, frames: { ...item.frames, ...frames }, status: roles.length > 1 ? "frames_generated" : "frame_generated" } : item),
       }));
     },
     prepareVideo(sceneId: string) {
-      const video = prepareSceneForVideo(data, sceneId, nodeId);
+      const video = prepareSceneForVideo(latestRef.current, sceneId, nodeId);
       commit((draft) => ({
         ...draft,
         scenes: draft.scenes.map((scene) =>
@@ -913,7 +916,7 @@ function useCineMutations(data: CineNodeData, onChange: (next: CineNodeData) => 
       }));
     },
     duplicateScene(sceneId: string) {
-      const source = data.scenes.find((scene) => scene.id === sceneId);
+      const source = latestRef.current.scenes.find((scene) => scene.id === sceneId);
       if (!source) return;
       commit((draft) => ({
         ...draft,
@@ -948,6 +951,8 @@ export function CineStudio({
   onCommitAnalysis,
   sceneBlocked,
   onSaveApprovedFrame,
+  scriptMode = "literary",
+  onInterpretTechnical,
 }: CineStudioProps) {
   const [activeTab, setActiveTab] = useState<CineStudioTab>(initialTab ?? "direction");
   const [promptPreview, setPromptPreview] = useState<{ title: string; prompt: string; negativePrompt?: string; details?: Array<[string, string]> } | null>(null);
@@ -966,10 +971,20 @@ export function CineStudio({
   const [convertOpen, setConvertOpen] = useState(false);
   const staleVideoRecoveryRef = useRef("");
   const rootRef = useRef(data);
+  const viewRef = useRef<CineNodeData>(data || createEmptyCineNodeData());
+  const seenDataRef = useRef(data);
   /** Evita carrera: el padre re-renderiza tras onChange antes de que generatingTarget esté activo. */
   const videoGenerationInFlightRef = useRef<string | null>(null);
   const safeData = data || createEmptyCineNodeData();
   rootRef.current = safeData;
+  if (seenDataRef.current !== data) {
+    seenDataRef.current = data;
+    viewRef.current = safeData;
+  }
+  const publish = useCallback((next: CineNodeData) => {
+    viewRef.current = next;
+    onChange(next);
+  }, [onChange]);
 
   useEffect(() => {
     if (generatingTarget || videoGenerationInFlightRef.current) return;
@@ -996,10 +1011,10 @@ export function CineStudio({
           : scene,
       ),
     };
-    onChange(updated({ ...next, status: nextStatus(next) }));
+    publish(updated({ ...next, status: nextStatus(next) }));
     setVideoPrepareSummary("Generación de vídeo interrumpida — puedes reintentar.");
-  }, [generatingTarget, onChange, safeData]);
-  const mutations = useCineMutations(safeData, onChange, nodeId, brainConnected, onCommitAnalysis);
+  }, [generatingTarget, publish, safeData]);
+  const mutations = useCineMutations(viewRef, publish, nodeId, brainConnected, onCommitAnalysis);
   const script = safeData.manualScript || safeData.sourceScript?.text || sourceScriptText || "";
   const brandActive = Boolean(brainConnected && safeData.visualDirection.useBrain && brandPack.enabled);
   const framesPrepared = safeData.scenes.reduce((count, scene) => count + [scene.frames.single, scene.frames.start, scene.frames.end].filter(Boolean).length, 0);
@@ -1266,6 +1281,7 @@ export function CineStudio({
       returnTab: "storyboard",
       returnSceneId: scene.id,
       chapterId,
+      baselineAssetId: frame?.imageAssetId ?? "",
       mode,
       metadata: {
         generatedFrom: "cine-node",
@@ -1316,6 +1332,7 @@ export function CineStudio({
       returnTab: "storyboard",
       returnSceneId: scene.id,
       chapterId,
+      baselineAssetId: frame?.imageAssetId ?? "",
       mode,
       metadata: {
         generatedFrom: "cine-node",
@@ -1411,62 +1428,21 @@ export function CineStudio({
     });
   }, [onOpenImageStudio]);
 
-  const patchFrameStatus = useCallback((session: Omit<CineImageStudioSession, "nanoNodeId">, status: CineFrame["status"], baseData: CineNodeData = safeData) => {
+  const patchFrameStatus = useCallback((session: Omit<CineImageStudioSession, "nanoNodeId">, status: CineFrame["status"]) => {
     if (session.kind !== "frame" || !session.sceneId || !session.frameRole) return;
-    const frameRole = session.frameRole;
-    const next = {
-      ...baseData,
-      scenes: baseData.scenes.map((scene) => {
-        if (scene.id !== session.sceneId) return scene;
-        const existing = scene.frames[frameRole] ?? {
-          id: makeCineId("cine_frame"),
-          role: frameRole,
-          prompt: session.prompt,
-          negativePrompt: session.negativePrompt,
-          status: "draft" as const,
-        };
-        return {
-          ...scene,
-          frames: {
-            ...scene.frames,
-            [frameRole]: {
-              ...existing,
-              prompt: session.prompt || existing.prompt,
-              negativePrompt: session.negativePrompt || existing.negativePrompt,
-              status,
-              metadata: {
-                ...existing.metadata,
-                generatedFrom: "cine-node",
-                cineAssetKind: "scene-frame",
-                cineNodeId: nodeId,
-                sceneId: session.sceneId!,
-                frameRole,
-                prompt: session.prompt || existing.prompt,
-                negativePrompt: session.negativePrompt || existing.negativePrompt,
-                charactersUsed: session.metadata?.charactersUsed ?? existing.metadata?.charactersUsed ?? scene.characters,
-                backgroundUsed: session.metadata?.backgroundUsed ?? existing.metadata?.backgroundUsed ?? scene.backgroundId,
-                brainNodeId: session.metadata?.brainNodeId ?? existing.metadata?.brainNodeId,
-                visualCapsuleIds: session.metadata?.visualCapsuleIds ?? existing.metadata?.visualCapsuleIds,
-                sourceScriptNodeId: session.metadata?.sourceScriptNodeId ?? existing.metadata?.sourceScriptNodeId,
-                referenceAssetIds: session.metadata?.referenceAssetIds ?? existing.metadata?.referenceAssetIds,
-                referenceAssetS3Keys: session.metadata?.referenceAssetS3Keys ?? existing.metadata?.referenceAssetS3Keys,
-                characterSheetAssetId: session.metadata?.characterSheetAssetId ?? existing.metadata?.characterSheetAssetId,
-                characterSheetS3Key: session.metadata?.characterSheetS3Key ?? existing.metadata?.characterSheetS3Key,
-                locationSheetAssetId: session.metadata?.locationSheetAssetId ?? existing.metadata?.locationSheetAssetId,
-                locationSheetS3Key: session.metadata?.locationSheetS3Key ?? existing.metadata?.locationSheetS3Key,
-                createdAt: existing.metadata?.createdAt || session.metadata?.createdAt || new Date().toISOString(),
-              },
-            },
-          },
-        };
-      }),
-    };
-    onChange(updated({ ...next, status: nextStatus(next) }));
-  }, [nodeId, onChange, safeData]);
+    const next = markOriginFrameStatus(viewRef.current, {
+      sceneId: session.sceneId,
+      role: session.frameRole,
+      status,
+      prompt: session.prompt,
+      negativePrompt: session.negativePrompt,
+    });
+    publish(updated({ ...next, status: nextStatus(next) }));
+  }, [publish]);
 
-  const generateImageInCine = useCallback(async (session: Omit<CineImageStudioSession, "nanoNodeId">, targetKey: string, baseData: CineNodeData = safeData): Promise<CineNodeData | null> => {
+  const generateImageInCine = useCallback(async (session: Omit<CineImageStudioSession, "nanoNodeId">, targetKey: string, _baseData?: CineNodeData): Promise<CineNodeData | null> => {
     if (generatingTarget) return null;
-    if (session.kind === "frame") patchFrameStatus(session, "generating", baseData);
+    if (session.kind === "frame") patchFrameStatus(session, "generating");
     setGeneratingTarget(targetKey);
     setGenerationMessage("Generando imagen 2K...");
     try {
@@ -1492,32 +1468,45 @@ export function CineStudio({
         {
           prompt: session.prompt,
           images: referenceImages,
-          aspect_ratio: baseData.visualDirection.aspectRatio,
+          aspect_ratio: viewRef.current.visualDirection.aspectRatio,
           resolution: "2k",
           model: "flash31",
           thinking: false,
         },
         (pct, stage) => setGenerationMessage(`${Math.max(1, Math.round(pct))}% · ${stage || "generando"}`),
       );
-      const next = applyCineImageStudioResult(baseData, { ...session, nanoNodeId: "" }, {
-        assetId: result.output,
-        s3Key: result.key,
-        promptUsed: session.prompt,
-        negativePromptUsed: session.negativePrompt,
-        mode: "generate",
-      });
-      onChange(updated({ ...next, status: nextStatus(next) }));
+      const latest = viewRef.current;
+      const delivered = session.kind === "frame" && session.sceneId && session.frameRole
+        ? deliverOriginFrame(latest, {
+            sceneId: session.sceneId,
+            role: session.frameRole,
+            baselineAssetId: session.baselineAssetId,
+            baselineKnown: session.baselineAssetId !== undefined,
+            assetId: result.output,
+            s3Key: result.key,
+            mode: "generate",
+            prompt: session.prompt,
+            negativePrompt: session.negativePrompt,
+          })
+        : applyCineImageStudioResult(latest, { ...session, nanoNodeId: "" }, {
+            assetId: result.output,
+            s3Key: result.key,
+            promptUsed: session.prompt,
+            negativePromptUsed: session.negativePrompt,
+            mode: "generate",
+          });
+      publish(updated({ ...delivered, status: nextStatus(delivered) }));
       setGenerationMessage("Imagen generada en Cine.");
-      return next;
+      return delivered;
     } catch (error) {
       console.error("Cine image generation failed:", error);
-      if (session.kind === "frame") patchFrameStatus(session, "error", baseData);
+      if (session.kind === "frame") patchFrameStatus(session, "error");
       setGenerationMessage(error instanceof Error ? error.message : "No se pudo generar la imagen.");
       return null;
     } finally {
       setGeneratingTarget(null);
     }
-  }, [generatingTarget, onChange, patchFrameStatus, safeData]);
+  }, [generatingTarget, patchFrameStatus, publish]);
 
   const generateFrameSlot = useCallback(async (scene: CineScene, role: CineFrame["role"]) => {
     const blocked = sceneBlocked?.(scene);
@@ -1546,22 +1535,20 @@ export function CineStudio({
     }
     const existingCount = runnable.filter(({ scene, role }) => Boolean(getEffectiveCineFrameAsset(scene.frames[role]))).length;
     if (existingCount > 0 && !window.confirm(`${existingCount} frame(s) ya tienen imagen. Se regenerarán sin borrar aprobados. ¿Continuar?`)) return;
-    let workingData = safeData;
     for (let i = 0; i < runnable.length; i += 1) {
       const { scene: source, role } = runnable[i]!;
-      const scene = workingData.scenes.find((item) => item.id === source.id);
+      const scene = viewRef.current.scenes.find((item) => item.id === source.id);
       if (!scene) continue;
       setGenerationMessage(`Generando seleccionado ${i + 1}/${runnable.length}...`);
-      const next = await generateImageInCine(frameSession(scene, role, "generate"), `frame:${scene.id}:${role}`, workingData);
-      if (next) workingData = next;
+      await generateImageInCine(frameSession(scene, role, "generate"), `frame:${scene.id}:${role}`);
     }
   }, [frameSession, generateImageInCine, generatingTarget, safeData, sceneBlocked, selectedFrames]);
 
   const prepareAllVideoPlans = useCallback(() => {
     let prepared = 0;
     let pending = 0;
-    const scenes = safeData.scenes.map((scene) => {
-      const video = prepareSceneForVideo(safeData, scene.id, nodeId);
+    const scenes = viewRef.current.scenes.map((scene) => {
+      const video = prepareSceneForVideo(viewRef.current, scene.id, nodeId);
       if (video.status === "prepared" || video.status === "generated") prepared += 1;
       if (video.status === "missing_frames") pending += 1;
       return {
@@ -1570,33 +1557,28 @@ export function CineStudio({
         status: video.status === "prepared" || video.status === "generated" ? "ready_for_video" as const : scene.status,
       };
     });
-    const next = { ...safeData, scenes };
-    onChange(updated({ ...next, status: nextStatus(next) }));
+    const next = { ...viewRef.current, scenes };
+    publish(updated({ ...next, status: nextStatus(next) }));
     setVideoPrepareSummary(`${prepared} preparadas · ${pending} con frames pendientes`);
-  }, [nodeId, onChange, safeData]);
+  }, [nodeId, publish]);
 
-  const commitVideoPlan = useCallback((baseData: CineNodeData, sceneId: string, video: CineVideoPlan): CineNodeData => {
-    const next = {
-      ...baseData,
-      scenes: baseData.scenes.map((scene) =>
-        scene.id === sceneId
-          ? {
-              ...scene,
-              video,
-              status: video.status === "prepared" || video.status === "generating" || video.status === "generated" ? "ready_for_video" as const : scene.status,
-            }
-          : scene,
-      ),
-    };
-    onChange(updated({ ...next, status: nextStatus(next) }));
+  const commitVideoPlan = useCallback((sceneId: string, video: CineVideoPlan, baselineVideoAssetId?: string): CineNodeData => {
+    const next = deliverOriginVideo(viewRef.current, {
+      sceneId,
+      plan: video,
+      baselineVideoAssetId,
+      baselineKnown: baselineVideoAssetId !== undefined,
+    });
+    publish(updated({ ...next, status: nextStatus(next) }));
     return next;
-  }, [onChange]);
+  }, [publish]);
 
   const generateSceneVideo = useCallback(async (scene: CineScene) => {
     if (generatingTarget) return;
-    const preparedPlan = prepareSceneForVideo(safeData, scene.id, nodeId);
+    const preparedPlan = prepareSceneForVideo(viewRef.current, scene.id, nodeId);
+    const baselineVideoAssetId = scene.video?.videoAssetId ?? "";
     if (preparedPlan.status === "missing_frames") {
-      commitVideoPlan(safeData, scene.id, preparedPlan);
+      commitVideoPlan(scene.id, preparedPlan, baselineVideoAssetId);
       setVideoPrepareSummary(`Faltan frames en ${scene.title}: ${cineMissingFramesLabel(preparedPlan.missingFrames)}`);
       return;
     }
@@ -1618,7 +1600,7 @@ export function CineStudio({
         ...(preparedPlan.aspectRatio !== apiAspectRatio ? [`El proveedor de vídeo recibirá ${apiAspectRatio}; la dirección original de Cine es ${preparedPlan.aspectRatio}.`] : []),
       ],
     };
-    let workingData = commitVideoPlan(safeData, scene.id, inFlightPlan);
+    commitVideoPlan(scene.id, inFlightPlan, baselineVideoAssetId);
     try {
       const firstAsset = preparedPlan.mode === "start_end_frames" ? preparedPlan.startFrameAssetId : preparedPlan.singleFrameAssetId;
       const firstKey = preparedPlan.mode === "start_end_frames" ? preparedPlan.startFrameS3Key : preparedPlan.singleFrameS3Key;
@@ -1668,7 +1650,7 @@ export function CineStudio({
       }
       if (!json.output) {
         const message = json.error || "No se pudo generar el vídeo.";
-        workingData = commitVideoPlan(workingData, scene.id, {
+        commitVideoPlan(scene.id, {
           ...inFlightPlan,
           status: "error",
           errorMessage: message,
@@ -1678,7 +1660,7 @@ export function CineStudio({
             cineNodeId: nodeId,
             updatedAt: new Date().toISOString(),
           },
-        });
+        }, baselineVideoAssetId);
         setVideoPrepareSummary(message);
         return;
       }
@@ -1700,12 +1682,12 @@ export function CineStudio({
 	          updatedAt: new Date().toISOString(),
 	        },
       };
-      workingData = commitVideoPlan(workingData, scene.id, generatedPlan);
+      commitVideoPlan(scene.id, generatedPlan, baselineVideoAssetId);
       setVideoPrepareSummary(`Vídeo generado · ${scene.title}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "No se pudo generar el vídeo.";
       console.warn("Cine video generation failed:", message);
-      commitVideoPlan(workingData, scene.id, {
+      commitVideoPlan(scene.id, {
         ...inFlightPlan,
         status: "error",
         errorMessage: message,
@@ -1715,7 +1697,7 @@ export function CineStudio({
 	          cineNodeId: nodeId,
 	          updatedAt: new Date().toISOString(),
 	        },
-      });
+      }, baselineVideoAssetId);
       setVideoPrepareSummary(message);
     } finally {
       if (videoGenerationInFlightRef.current === targetKey) {
@@ -1729,6 +1711,12 @@ export function CineStudio({
   const runAnalysis = async () => {
     const source = script.trim();
     if (!source || analysisState.status === "running") return;
+    if (scriptMode === "technical" && onInterpretTechnical) {
+      setAnalysisState({ status: "running", message: "Interpretando el guion técnico..." });
+      onInterpretTechnical();
+      setAnalysisState({ status: "done", message: "Planificación técnica lista para revisar." });
+      return;
+    }
     if (onCommitAnalysis) {
       setAnalysisState({ status: "running", message: analyzerMode === "ai" ? "Analizando con IA..." : "Analizando el capítulo..." });
       try {
@@ -1878,20 +1866,34 @@ export function CineStudio({
               chapterId={activeChapterId}
               nodeId={nodeId}
               data={projectChapterStudio(safeData, activeChapterId)}
-              onChange={(view) => onChange(commitChapterView(rootRef.current, view, activeChapterId))}
+              onChange={(view) => {
+                const next = commitChapterView(rootRef.current, view, activeChapterId);
+                rootRef.current = next;
+                onChange(next);
+              }}
               onClose={onClose}
               brainConnected={brainConnected}
               brandPack={brandPack}
               sourceScriptText={sourceScriptText}
               sourceScriptNodeId={sourceScriptNodeId}
               onOpenImageStudio={onOpenImageStudio}
-              onCommitAnalysis={(analysis) => onChange(applyChapterAnalysis(rootRef.current, activeChapterId, analysis))}
+              scriptMode={readActiveCineChapter(safeData)?.script.scriptMode}
+              onInterpretTechnical={() => {
+                const next = interpretChapter(rootRef.current, activeChapterId);
+                rootRef.current = next;
+                onChange(next);
+              }}
+              onCommitAnalysis={(analysis) => {
+                const next = applyChapterAnalysis(rootRef.current, activeChapterId, analysis);
+                rootRef.current = next;
+                onChange(next);
+              }}
               sceneBlocked={(scene) => chapterSceneBlocked(rootRef.current, activeChapterId, scene)}
               onSaveApprovedFrame={(scene, role) => {
                 const frame = scene.frames[role];
                 const assetId = frame?.approvedImageAssetId || frame?.editedImageAssetId || frame?.imageAssetId;
                 if (!assetId || frame?.status !== "approved") return;
-                onChange(saveFrameAsReusableReference(rootRef.current, {
+                const next = saveFrameAsReusableReference(rootRef.current, {
                   assetId,
                   s3Key: frame.approvedImageS3Key || frame.editedImageS3Key || frame.imageS3Key,
                   chapterId: activeChapterId,
@@ -1900,7 +1902,9 @@ export function CineStudio({
                   characterIds: scene.characters,
                   locationId: scene.backgroundId,
                   note: scene.title,
-                }));
+                });
+                rootRef.current = next;
+                onChange(next);
               }}
             />
           ) : null}
@@ -2151,7 +2155,7 @@ export function CineStudio({
                   <div className="flex flex-wrap gap-2">
                     <PrimaryButton disabled={!script.trim() || analysisState.status === "running"} onClick={() => void runAnalysis()}>
                       <Wand2 size={14} />
-                      {analysisState.status === "running" ? "Analizando..." : "Analiza el guion"}
+                      {analysisState.status === "running" ? "Analizando..." : scriptMode === "technical" ? "Interpretar guion técnico" : "Analiza el guion"}
                     </PrimaryButton>
                     {workflowSnapshot.hasAnalysis ? (
                       <PillButton disabled={!script.trim()} onClick={() => mutations.createStoryboard(script)}>
@@ -2165,7 +2169,10 @@ export function CineStudio({
                     Tienes texto en el guion. Pulsa <strong className="font-black uppercase tracking-[0.06em]">Analiza el guion</strong> para continuar.
                   </div>
                 ) : null}
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+                {scriptMode === "technical" ? (
+                  <p className="mb-4 text-sm leading-relaxed text-white/55">El guion técnico conserva planos, duraciones y textos. No llama al modelo ni compacta el documento.</p>
+                ) : null}
+                <div className={`mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4 ${scriptMode === "technical" ? "hidden" : ""}`}>
                   <div className="flex h-10 divide-x divide-white/10 border border-white/10">
                     <button
                       type="button"

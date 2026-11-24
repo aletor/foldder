@@ -4,6 +4,8 @@ import { analyzeCineScript, applyCineAnalysisToData, buildCineMediaListOutput } 
 import {
   applyChapterAnalysis,
   applyImageResultToChapter,
+  deliverOriginFrame,
+  deliverOriginVideo,
   approveChapterLevel,
   associateChapterMention,
   chapterSceneBlocked,
@@ -205,6 +207,105 @@ describe("cine chapters", () => {
     const analyzed = applyChapterAnalysis(saved, "chapter_1", analyzeCineScript("Lara entra en la oficina."));
     expect(buildCineMediaListOutput(analyzed, "cine_1").items).toEqual(rootList.items);
     expect(analyzed.scenes).toEqual(saved.scenes);
+  });
+
+  it("keeps edits on other shots when a frame result arrives", () => {
+    let data = claymation();
+    data = applyChapterAnalysis(data, "chapter_1", analyzeCineScript("Lara entra en la oficina."));
+    const origin = data.chapters![0]!.scenes[0]!;
+    const other = { ...origin, id: "scene_other", order: 2, title: "Otro plano", frames: {}, video: undefined };
+    data = commitChapterView(data, { ...projectChapterStudio(data, "chapter_1"), scenes: [origin, other] }, "chapter_1");
+    data = {
+      ...data,
+      chapters: data.chapters!.map((chapter) => chapter.id === "chapter_1"
+        ? { ...chapter, scenes: chapter.scenes.map((scene) => scene.id === "scene_other" ? { ...scene, title: "Editado mientras generaba" } : scene) }
+        : chapter),
+    };
+    const next = deliverOriginFrame(data, {
+      chapterId: "chapter_1",
+      sceneId: origin.id,
+      role: "single",
+      baselineAssetId: "",
+      baselineKnown: true,
+      assetId: "asset://frame-new",
+      mode: "generate",
+    });
+    const scenes = next.chapters![0]!.scenes;
+    expect(scenes).toHaveLength(2);
+    expect(scenes[1]?.title).toBe("Editado mientras generaba");
+    expect(scenes[0]?.frames.single?.imageAssetId).toBe("asset://frame-new");
+    expect(scenes.find((scene) => scene.id === "scene_missing")).toBeUndefined();
+  });
+
+  it("stores a concurrent frame as an alternative and does not recreate a deleted shot", () => {
+    let data = claymation();
+    data = applyChapterAnalysis(data, "chapter_1", analyzeCineScript("Lara entra en la oficina."));
+    const origin = data.chapters![0]!.scenes[0]!;
+    data = commitChapterView(data, {
+      ...projectChapterStudio(data, "chapter_1"),
+      scenes: [{
+        ...origin,
+        frames: { single: { id: "frame_1", role: "single", prompt: "Lara", imageAssetId: "asset://frame-c", approvedImageAssetId: "asset://frame-c", status: "approved" } },
+      }],
+    }, "chapter_1");
+    const alternative = deliverOriginFrame(data, {
+      chapterId: "chapter_1",
+      sceneId: origin.id,
+      role: "single",
+      baselineAssetId: "asset://frame-a",
+      baselineKnown: true,
+      assetId: "asset://frame-b",
+      mode: "generate",
+    });
+    const frame = alternative.chapters![0]!.scenes[0]!.frames.single;
+    expect(frame?.imageAssetId).toBe("asset://frame-c");
+    expect(frame?.approvedImageAssetId).toBe("asset://frame-c");
+    expect(frame?.status).toBe("approved");
+    expect(frame?.versions?.some((version) => version.assetId === "asset://frame-b" && version.note === "alternativa")).toBe(true);
+    const removed = {
+      ...alternative,
+      chapters: alternative.chapters!.map((chapter) => ({ ...chapter, scenes: [] })),
+    };
+    const afterDelete = deliverOriginFrame(removed, {
+      chapterId: "chapter_1",
+      sceneId: origin.id,
+      role: "single",
+      baselineKnown: true,
+      baselineAssetId: "asset://frame-c",
+      assetId: "asset://frame-b",
+      mode: "generate",
+    });
+    expect(afterDelete.chapters![0]!.scenes).toHaveLength(0);
+  });
+
+  it("keeps another shot and the current video when a video result returns", () => {
+    let data = claymation();
+    data = applyChapterAnalysis(data, "chapter_1", analyzeCineScript("Lara entra en la oficina."));
+    const origin = data.chapters![0]!.scenes[0]!;
+    const other = { ...origin, id: "scene_other", order: 2, title: "Plano tocado", frames: {} };
+    const withVideo = {
+      ...origin,
+      video: { sceneId: origin.id, mode: "image_to_video" as const, status: "generated" as const, durationSeconds: 6, aspectRatio: "16:9" as const, prompt: "camina", videoAssetId: "asset://video-live" },
+    };
+    data = commitChapterView(data, { ...projectChapterStudio(data, "chapter_1"), scenes: [withVideo, other] }, "chapter_1");
+    const next = deliverOriginVideo(data, {
+      chapterId: "chapter_1",
+      sceneId: origin.id,
+      baselineVideoAssetId: "asset://video-old",
+      baselineKnown: true,
+      plan: { ...withVideo.video, videoAssetId: "asset://video-new", status: "generated" },
+    });
+    expect(next.chapters![0]!.scenes[1]?.title).toBe("Plano tocado");
+    expect(next.chapters![0]!.scenes[0]?.video?.videoAssetId).toBe("asset://video-live");
+    expect(next.chapters![0]!.scenes[0]?.video?.versions?.some((version) => version.assetId === "asset://video-new")).toBe(true);
+    const gone = deliverOriginVideo({ ...next, chapters: next.chapters!.map((chapter) => ({ ...chapter, scenes: chapter.scenes.filter((scene) => scene.id !== origin.id) })) }, {
+      chapterId: "chapter_1",
+      sceneId: origin.id,
+      baselineKnown: true,
+      baselineVideoAssetId: "asset://video-live",
+      plan: { ...withVideo.video, videoAssetId: "asset://video-new", status: "generated" },
+    });
+    expect(gone.chapters![0]!.scenes.some((scene) => scene.id === origin.id)).toBe(false);
   });
 
   it("keeps individual analysis on the root", () => {

@@ -20,6 +20,7 @@ import {
   updateCineChapter,
 } from "../cine-chapters";
 import { canRevertCineSeries, renameActiveCineChapter, renameCineSeries, revertCineSeriesToIndividual, selectCineChapter } from "../cine-series-setup";
+import { CineChapterScriptPanel } from "./CineChapterScriptPanel";
 import { CineLibraryBoard } from "./CineLibraryBoard";
 import { CineUniverseDirection } from "./CineUniverseDirection";
 import { PillButton, PrimaryButton, cx } from "./CineStudioChrome";
@@ -336,6 +337,7 @@ export function CineSeriesStudio({
                 onDelete={() => setDeleteChapterId(active.id)}
               />
             ) : null}
+            {active ? <CineChapterScriptPanel data={data} onChange={onChange} /> : null}
             <div className="min-h-0 flex-1">
               {active && chapterWorkspace ? chapterWorkspace : <EmptyLine>Sin capítulos</EmptyLine>}
             </div>

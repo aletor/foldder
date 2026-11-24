@@ -1,6 +1,6 @@
 # Cine Series Studio — plan maestro
 
-Estado: **aprobado con las decisiones del 24 nov 2026**. Fases 1, 2, 3 y 4 implementadas en la rama `cine-series-phase-1`. Fases 5 a 12 sin empezar.
+Estado: **aprobado con las decisiones del 24 nov 2026**. Fases 1 a 5 implementadas en la rama `cine-series-phase-1`. Fases 6 a 12 sin empezar. Hay además una fase extraordinaria de rediseño de la experiencia, pedida después de la fase 5 y todavía sin instrucciones: no está empezada y no sustituye a la fase 6.
 La Fase 2 añade la elección al crear un nodo, la conversión a serie y la navegación Universo / Capítulos. No añade llamadas de pago. Un proyecto antiguo sigue abriéndose como producción individual.
 
 Cine deja de orbitar un único guion y pasa a poder alojar un universo audiovisual permanente del que salen muchos capítulos. La producción individual que existe hoy se conserva tal cual.
@@ -11,7 +11,7 @@ No es otro generador de vídeo. Es un estudio de producción: identidad aprobada
 
 ## 1. Cómo usar este documento
 
-Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1, 2, 3 y 4 están hechas. La Fase 5 no empieza sola.
+Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1 a 5 están hechas. La Fase 6 no empieza sola. El rediseño de la experiencia tampoco empieza hasta recibir instrucciones y referencias visuales.
 
 Las decisiones de producto están cerradas en la sección 12.
 
@@ -356,9 +356,11 @@ En individual, analizar sigue reemplazando las escenas del nodo.
 
 ### Fase 5 — Guion literario y guion técnico
 
-Texto, PDF con capa de texto y DOCX sin modelo. Una imagen de guion es una llamada de visión, confirmada, y si falla no se repite. El técnico conserva número de planos, orden, duración, encuadre, movimiento, acción, diálogo y notas. Si no puede leer un campo, lo marca incompleto. El literario planifica como hoy.
+**Hecha** en `cine-series-phase-1`. Detalle en la sección 18.
 
-Las menciones se resuelven contra la biblioteca: resuelta, dudosa o ausente. Crear el recurso ausente es un botón, no un efecto del análisis.
+Texto, PDF con capa de texto y DOCX sin modelo. Una imagen de guion no dispara visión al importarse. El técnico conserva número de planos, orden, duración, encuadre, movimiento, acción, diálogo y notas. Si no puede leer un campo, lo marca incompleto. El literario planifica como hoy.
+
+Las menciones se resuelven contra la biblioteca: resuelta, dudosa o ausente. Crear el recurso ausente es un botón, no un efecto del análisis. La modalidad mixta está en el modelo y su interpretación queda para más adelante.
 
 ### Fase 6 — Importación inteligente del universo
 
@@ -447,7 +449,11 @@ Aprobadas el 24 nov 2026, con estas modificaciones ya incorporadas al plan:
 
 ## 13. Qué sigue
 
-Las fases 1, 2, 3 y 4 están hechas. La Fase 5 (guion literario frente a guion técnico, con PDF y DOCX de texto y una sola llamada de visión confirmada para una imagen de guion) espera autorización expresa. No empieza sola.
+Las fases 1 a 5 están hechas. La Fase 6 (importación inteligente de documentos de dirección al universo) espera autorización expresa. No empieza sola.
+
+La corrección de concurrencia de la fase 4 va en el mismo cierre: un resultado de fotograma o de vídeo escribe solo el plano que lo originó. Si ese fotograma cambió mientras se generaba, el resultado queda como alternativa. Si el plano ya no existe, no se recrea.
+
+Después de la fase 5 se pidió una fase extraordinaria, CINE UX REDESIGN, para reconstruir la interacción sin tocar el motor. No tiene instrucciones todavía y no está empezada.
 
 ---
 
@@ -631,17 +637,68 @@ Qué hace:
 
 ### Límites de esta fase
 
-No hay ingesta de PDF, DOCX ni imagen de guion, contrato avanzado de guion técnico, motor de continuidad, animatic, segmentación de vídeo, síntesis de voz ni entrega episódica. Las menciones se resuelven por nombre; una mención ambigua o dudosa llega en la fase 5. Una generación de fotograma dentro del mismo capítulo, si el usuario edita otra escena de ese capítulo mientras espera, puede publicar la vista con la que empezó la generación. El resultado de Image Creation no tiene ese límite: fusiona solo el plano de origen sobre el capítulo de origen.
+La ingesta de guion técnico llega en la fase 5. No hay motor de continuidad, animatic, segmentación de vídeo, síntesis de voz ni entrega episódica. La corrección de concurrencia, en el cierre de la fase 5, hace que el resultado de un fotograma o de un vídeo escriba solo su plano de origen.
 
 La comprobación del nodo sobre el lienzo autenticado sigue pendiente.
 
 ### Propuesta de Fase 5
 
-Distinguir guion literario y guion técnico sin una ruta de pago nueva para el texto.
+Hecha. El detalle está en la sección 18.
 
-- Texto pegado, PDF con capa de texto y DOCX se leen en local. No hay modelo para extraer ese texto.
-- Una imagen de guion es una sola llamada de visión, con el botón y la confirmación de wallet que ya existen. Si falla, se muestra el error y no se repite.
-- El guion técnico conserva número de plano, orden, duración, encuadre, movimiento, acción, diálogo y notas. Un campo ilegible queda incompleto. No se inventa.
-- El guion literario sigue planificándose con el motor actual.
-- Cada mención queda resuelta, dudosa o ausente. Crear el recurso ausente es un botón del usuario, no un efecto del análisis.
-- No empieza sin autorización expresa. No incluye continuidad, animatic ni entrega a Video Editor.
+---
+
+## 18. Estado real de la Fase 5
+
+Implementada, junto con la corrección de concurrencia que quedaba abierta en la fase 4. Las pruebas no llaman a APIs de pago.
+
+Qué hace:
+
+- Un resultado de fotograma o de vídeo se aplica sobre el estado más reciente y solo en el plano que originó la operación. El resto de planos conserva las ediciones hechas mientras la generación seguía en curso.
+- Si ese mismo fotograma cambió durante la espera, el archivo nuevo entra como versión alternativa y no sustituye la imagen activa ni la aprobada. Si el plano ya no está, no se vuelve a crear. Lo mismo vale para el vídeo.
+- El capítulo importa texto, Markdown, PDF con capa de texto y DOCX. Las tablas se leen por celdas, también si continúan en otra página. El original guarda nombre, procedencia y texto extraído.
+- Una imagen o un PDF sin capa de texto se conserva y queda pendiente de lectura. Importarlo no gasta créditos y no lanza visión. El texto leído se puede pegar después. El escaneo de pago que ya existe no devuelve un guion interpretable, así que Cine no lo llama desde el capítulo.
+- El modo literario sigue usando el analizador actual. El modo técnico no compacta, no fusiona planos, no traduce y no recorta duraciones. Un campo que no está queda pendiente. La modalidad mixta existe en el modelo y no interpreta: no hay un botón que finja hacerlo.
+- Cada plano puede guardar número original, página, timecodes, encuadre, cámara, óptica, zona, diálogo, locución, música, efectos, transición y notas. Lo que viene del documento queda marcado como original. Los timecodes que Cine calcula, cuando no había, quedan como derivados.
+- Las menciones de personajes, zonas, atrezo y localizaciones se comparan con el universo antes de planificar. El resultado es resuelta, dudosa o ausente. Una coincidencia ambigua no elige sola. Una institución citada solo en una locución no se convierte en recurso. Crear el recurso ausente es un botón.
+- La planificación se revisa antes de generar: número de planos, duración, timecodes, acciones, locuciones, asociaciones y avisos. No hay generación automática. En un guion técnico, el fotograma espera a que la planificación esté aprobada.
+- Una revisión conserva el identificador y el material de los planos que no cambiaron, y marca desactualizado solo el plano tocado. Si la correspondencia no es fiable, la planificación anterior sigue hasta que el usuario acepta la nueva. Un documento nuevo no sustituye un guion cuya planificación ya está aprobada.
+- `media_list` sigue saliendo de la raíz. El modo individual no cambia de camino.
+
+### Caso de aceptación
+
+«Primeiro día de Brais», en gallego, con Lara, Brais, Xosé, la oficina, el puesto de Brais, la tableta, la taza, las carpetas, el teléfono y los interrogantes. Ocho planos, 6+6+6+12+10+8+5+7 segundos. El mismo desglose entra por texto, PDF, DOCX de dos páginas y por la transcripción de una imagen. No aparece otra Lara. Las locuciones siguen en gallego. Los planos de 10 y 12 segundos no bajan a 8. Un segundo capítulo reutiliza las mismas identidades.
+
+### Criterios
+
+| Criterio | Estado |
+|---|---|
+| La generación no pisa otros planos ni una versión activa cambiada durante la espera | Cumplido |
+| Un plano borrado no reaparece al llegar el resultado | Cumplido |
+| Importar texto, Markdown, PDF con capa de texto y DOCX en local | Cumplido |
+| Conservar tablas y el orden de las páginas | Cumplido |
+| No gastar créditos al importar | Cumplido |
+| No lanzar visión al importar una imagen o un PDF sin texto | Cumplido |
+| Guion técnico con los ocho planos, el orden y las duraciones del documento | Cumplido |
+| Guion literario con el analizador actual | Cumplido |
+| Modalidad mixta preparada y sin interpretación fingida | Cumplido |
+| Asociar Lara, Brais, la oficina, el puesto y la tableta a las identidades existentes | Cumplido |
+| Dejar dudosa una coincidencia ambigua y ausente un nombre nuevo | Cumplido |
+| No crear recursos al analizar | Cumplido |
+| Avisar de tiempos contradictorios sin corregir el original | Cumplido |
+| Conservar imagen y vídeo de los planos que no cambiaron | Cumplido |
+| Pedir confirmación si dos versiones del guion no se pueden emparejar | Cumplido |
+| El modo individual sigue igual | Cumplido |
+| Ver el guion técnico en el navegador | Cumplido: la serie muestra los dos capítulos y la planificación de ocho planos, con 12 s, 10 s y la locución en gallego |
+| Arrastrar el nodo al lienzo autenticado | Pendiente. Sigue en el plan de pruebas |
+
+### Límites
+
+La lectura visual de un guion fotografiado no está conectada a una llamada de pago: el escaneo PDF existente no devuelve el texto del guion, y llamarlo cobraría sin producir la planificación. El usuario pega esa lectura. La modalidad mixta no interpreta. No hay continuidad, animatic, segmentación, voz ni entrega del capítulo a Video Editor.
+
+La comprobación del nodo sobre el lienzo autenticado sigue pendiente.
+
+### Qué sigue
+
+La fase 6 del plan maestro importa documentos de dirección al universo y espera autorización. No está empezada.
+
+La fase extraordinaria CINE UX REDESIGN reconstruirá la interacción y conservará el motor, la persistencia y las pruebas. Espera instrucciones de diseño y referencias visuales. No está empezada.

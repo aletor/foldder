@@ -560,6 +560,8 @@ export type CineImageStudioSession = {
   returnSceneId?: string;
   /** Capítulo que originó la operación. El resultado vuelve aquí aunque el activo haya cambiado. */
   chapterId?: string;
+  /** Imagen activa del fotograma al iniciar la operación. Vacío si no había imagen. */
+  baselineAssetId?: string;
   /** Si viene informado, el resultado entra en la biblioteca y no pisa la maestra. */
   libraryTarget?: {
     scope: "universe";
@@ -644,6 +646,9 @@ export type CineScene = {
   approvals?: CineApprovals;
   /** El vídeo sigue guardado, pero su fotograma de referencia ya no es el que se aprobó. */
   videoOutdated?: boolean;
+  /** Número de plano del documento. No cambia al reordenar la planificación. */
+  scriptShotKey?: string;
+  document?: CineShotDocument;
   status:
     | "draft"
     | "ready_to_generate"
@@ -665,9 +670,72 @@ export type CineAnalysisResult = {
   scenes: Partial<CineScene>[];
 };
 
-export type CineScriptSourceKind = "text" | "pdf" | "docx" | "image" | "connected";
+export type CineScriptSourceKind = "text" | "markdown" | "pdf" | "docx" | "image" | "connected";
 
-export type CineScriptMode = "literary" | "technical";
+export type CineScriptMode = "literary" | "technical" | "mixed";
+
+export type CineFieldProvenance = "original" | "derived" | "proposal";
+
+/** Lo que el documento decía de un plano. El texto original se conserva aunque Cine aún no tenga un control para ello. */
+export type CineShotDocument = {
+  originalShotNumber?: string;
+  page?: number;
+  timecodeIn?: string;
+  timecodeOut?: string;
+  framing?: string;
+  angle?: string;
+  lens?: string;
+  locationZone?: string;
+  expression?: string;
+  dialogue?: string;
+  speaker?: string;
+  music?: string;
+  soundEffects?: string;
+  transition?: string;
+  postNotes?: string;
+  incompleteFields?: string[];
+  provenance?: Partial<Record<string, CineFieldProvenance>>;
+};
+
+export type CineAssociationStatus = "resolved" | "doubtful" | "absent";
+
+export type CineAssociation = {
+  id: string;
+  mention: string;
+  kind: "character" | "location" | "zone" | "prop" | "voice" | "reference";
+  status: CineAssociationStatus;
+  entityId?: string;
+  sceneIds: string[];
+  indispensable: boolean;
+  note?: string;
+};
+
+export type CineScriptPage = {
+  index: number;
+  text: string;
+  table?: string[][];
+  imageAssetId?: string;
+  illegible?: boolean;
+};
+
+export type CineScriptDocument = {
+  id: string;
+  name?: string;
+  sourceKind: CineScriptSourceKind;
+  origin?: string;
+  extractedText: string;
+  pages: CineScriptPage[];
+  needsVisualAnalysis?: boolean;
+  /** PDF ya subido. Sin esta clave no hay lectura visual: el escaneo existente exige un archivo en almacenamiento. */
+  stagedS3Key?: string;
+  importedAt?: string;
+};
+
+export type CineTimingIssue = {
+  kind: "overlap" | "gap" | "duplicate" | "incomplete" | "duration_mismatch" | "declared_total" | "speech";
+  shot?: string;
+  message: string;
+};
 
 export type CineAudioAsset = {
   id: string;
@@ -730,6 +798,17 @@ export type CineChapter = {
   audioAssets: CineAudioAsset[];
   postNotes: CinePostNote[];
   unresolvedMentions: CineUnresolvedMention[];
+  /** Asociación con el universo: resuelta, dudosa o ausente. No crea recursos. */
+  associations?: CineAssociation[];
+  documents?: CineScriptDocument[];
+  activeDocumentId?: string;
+  /** Una importación nueva no sustituye un guion cuya planificación ya está aprobada. */
+  pendingDocumentId?: string;
+  timing?: CineTimingIssue[];
+  /** La correspondencia con la planificación anterior no es fiable. */
+  planningReview?: "ready" | "needs_user_match";
+  proposedScenes?: CineScene[];
+  declaredDurationSeconds?: number;
   approvals: CineApprovals;
   pinnedReferences: CinePinnedReference[];
 };
@@ -1399,6 +1478,107 @@ function normalizeUnresolvedMentions(raw: unknown): CineUnresolvedMention[] {
   });
 }
 
+function normalizeShotDocument(raw: unknown): CineShotDocument {
+  const row = asRecord(raw);
+  const provenance = asRecord(row.provenance);
+  const kept: CineShotDocument["provenance"] = {};
+  for (const key of Object.keys(provenance)) {
+    const value = provenance[key];
+    if (value === "original" || value === "derived" || value === "proposal") kept[key] = value;
+  }
+  const text = (key: string) => asString(row[key]) || undefined;
+  return {
+    originalShotNumber: text("originalShotNumber"),
+    page: typeof row.page === "number" ? row.page : undefined,
+    timecodeIn: text("timecodeIn"),
+    timecodeOut: text("timecodeOut"),
+    framing: text("framing"),
+    angle: text("angle"),
+    lens: text("lens"),
+    locationZone: text("locationZone"),
+    expression: text("expression"),
+    dialogue: text("dialogue"),
+    speaker: text("speaker"),
+    music: text("music"),
+    soundEffects: text("soundEffects"),
+    transition: text("transition"),
+    postNotes: text("postNotes"),
+    ...(Array.isArray(row.incompleteFields) ? { incompleteFields: asStringArray(row.incompleteFields) } : {}),
+    ...(Object.keys(kept).length ? { provenance: kept } : {}),
+  };
+}
+
+function normalizeAssociations(raw: unknown): CineAssociation[] {
+  if (!Array.isArray(raw)) return [];
+  const kinds = new Set(["character", "location", "zone", "prop", "voice", "reference"]);
+  const statuses = new Set(["resolved", "doubtful", "absent"]);
+  return raw.flatMap((item): CineAssociation[] => {
+    const row = asRecord(item);
+    const id = asString(row.id);
+    const mention = asString(row.mention);
+    const kind = asString(row.kind);
+    const status = asString(row.status);
+    if (!id || !mention || !kinds.has(kind) || !statuses.has(status)) return [];
+    return [{
+      id,
+      mention,
+      kind: kind as CineAssociation["kind"],
+      status: status as CineAssociation["status"],
+      entityId: asString(row.entityId) || undefined,
+      sceneIds: asStringArray(row.sceneIds),
+      indispensable: Boolean(row.indispensable),
+      note: asString(row.note) || undefined,
+    }];
+  });
+}
+
+function normalizeScriptDocuments(raw: unknown): CineScriptDocument[] {
+  if (!Array.isArray(raw)) return [];
+  const kinds = new Set(["text", "markdown", "pdf", "docx", "image", "connected"]);
+  return raw.flatMap((item): CineScriptDocument[] => {
+    const row = asRecord(item);
+    const id = asString(row.id);
+    const sourceKind = asString(row.sourceKind);
+    if (!id || !kinds.has(sourceKind)) return [];
+    const pages = Array.isArray(row.pages) ? row.pages.flatMap((page, index): CineScriptPage[] => {
+      const entry = asRecord(page);
+      const table = Array.isArray(entry.table)
+        ? entry.table.flatMap((line) => Array.isArray(line) ? [line.map((cell) => asString(cell))] : [])
+        : undefined;
+      return [{
+        index: typeof entry.index === "number" ? entry.index : index + 1,
+        text: asString(entry.text),
+        ...(table?.length ? { table } : {}),
+        ...(asString(entry.imageAssetId) ? { imageAssetId: asString(entry.imageAssetId) } : {}),
+        ...(entry.illegible ? { illegible: true } : {}),
+      }];
+    }) : [];
+    return [{
+      id,
+      name: asString(row.name) || undefined,
+      sourceKind: sourceKind as CineScriptSourceKind,
+      origin: asString(row.origin) || undefined,
+      extractedText: asString(row.extractedText),
+      pages,
+      ...(row.needsVisualAnalysis ? { needsVisualAnalysis: true } : {}),
+      ...(asString(row.stagedS3Key) ? { stagedS3Key: asString(row.stagedS3Key) } : {}),
+      importedAt: asString(row.importedAt) || undefined,
+    }];
+  });
+}
+
+function normalizeTiming(raw: unknown): CineTimingIssue[] {
+  if (!Array.isArray(raw)) return [];
+  const kinds = new Set(["overlap", "gap", "duplicate", "incomplete", "duration_mismatch", "declared_total", "speech"]);
+  return raw.flatMap((item): CineTimingIssue[] => {
+    const row = asRecord(item);
+    const kind = asString(row.kind);
+    const message = asString(row.message);
+    if (!kinds.has(kind) || !message) return [];
+    return [{ kind: kind as CineTimingIssue["kind"], shot: asString(row.shot) || undefined, message }];
+  });
+}
+
 function normalizeChapters(raw: unknown): CineChapter[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((item, index) => {
@@ -1417,8 +1597,8 @@ function normalizeChapters(raw: unknown): CineChapter[] {
       script: {
         text: asString(script.text),
         sourceName: asString(script.sourceName) || undefined,
-        sourceKind: (["text", "pdf", "docx", "image", "connected"].includes(sourceKind) ? sourceKind : "text") as CineScriptSourceKind,
-        scriptMode: (scriptMode === "technical" ? "technical" : "literary") as CineScriptMode,
+        sourceKind: (["text", "markdown", "pdf", "docx", "image", "connected"].includes(sourceKind) ? sourceKind : "text") as CineScriptSourceKind,
+        scriptMode: (scriptMode === "technical" || scriptMode === "mixed" ? scriptMode : "literary") as CineScriptMode,
       },
       targetDurationSeconds: typeof row.targetDurationSeconds === "number" ? row.targetDurationSeconds : undefined,
       status: Object.keys(CINE_STATUS_LABELS).includes(status) ? status as CineStatus : "empty",
@@ -1427,6 +1607,14 @@ function normalizeChapters(raw: unknown): CineChapter[] {
       audioAssets: normalizeAudioAssets(row.audioAssets),
       postNotes: normalizePostNotes(row.postNotes),
       unresolvedMentions: normalizeUnresolvedMentions(row.unresolvedMentions),
+      ...(Array.isArray(row.associations) ? { associations: normalizeAssociations(row.associations) } : {}),
+      ...(Array.isArray(row.documents) ? { documents: normalizeScriptDocuments(row.documents) } : {}),
+      ...(asString(row.activeDocumentId) ? { activeDocumentId: asString(row.activeDocumentId) } : {}),
+      ...(asString(row.pendingDocumentId) ? { pendingDocumentId: asString(row.pendingDocumentId) } : {}),
+      ...(Array.isArray(row.timing) ? { timing: normalizeTiming(row.timing) } : {}),
+      ...(row.planningReview === "needs_user_match" ? { planningReview: "needs_user_match" as const } : row.planningReview === "ready" ? { planningReview: "ready" as const } : {}),
+      ...(Array.isArray(row.proposedScenes) ? { proposedScenes: normalizeCineData({ scenes: row.proposedScenes }).scenes } : {}),
+      ...(typeof row.declaredDurationSeconds === "number" ? { declaredDurationSeconds: row.declaredDurationSeconds } : {}),
       approvals: normalizeApprovals(row.approvals) ?? {},
       pinnedReferences: normalizePinnedReferences(row.pinnedReferences) ?? [],
     };
@@ -1621,6 +1809,8 @@ export function normalizeCineData(raw: unknown): CineNodeData {
           ...(Array.isArray(scene.videoSegments) ? { videoSegments: scene.videoSegments.map((item) => normalizeVideoPlan(item)) } : {}),
           ...(normalizeApprovals(scene.approvals) ? { approvals: normalizeApprovals(scene.approvals) } : {}),
           ...(scene.videoOutdated ? { videoOutdated: true } : {}),
+          ...(asString(scene.scriptShotKey) ? { scriptShotKey: asString(scene.scriptShotKey) } : {}),
+          ...(scene.document && typeof scene.document === "object" ? { document: normalizeShotDocument(scene.document) } : {}),
           status: sceneStatus,
         };
       }).sort((a, b) => a.order - b.order)
