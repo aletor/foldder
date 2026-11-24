@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import "./cine-cinematic.css";
 import {
   CINE_STATUS_LABELS,
@@ -23,8 +23,11 @@ import { getEffectiveCineFrameAsset } from "../cine-engine";
 import { CineChapterScriptPanel } from "./CineChapterScriptPanel";
 import { CineLibraryBoard } from "./CineLibraryBoard";
 import { CineUniverseDirection } from "./CineUniverseDirection";
+import { CineUniverseImportReview } from "./CineUniverseImportReview";
+import { readUniverseFiles } from "./cine-universe-files";
+import { proposeUniverseImport } from "../cine-universe-import";
 
-type Screen = "home" | "direction" | "characters" | "locations" | "props" | "voices" | "references" | "chapter";
+type Screen = "home" | "direction" | "characters" | "locations" | "props" | "voices" | "references" | "chapter" | "import";
 type ChapterSurface = "script" | "storyboard" | "video";
 type UniverseSection = "characters" | "locations" | "props" | "voices" | "references";
 
@@ -70,7 +73,8 @@ export function CineSeriesStudio({
 }) {
   const chapters = data.chapters ?? [];
   const active = readActiveCineChapter(data);
-  const [screen, setScreen] = useState<Screen>(libraryFocus ? (libraryFocus.section === "direction" ? "direction" : libraryFocus.section) : "home");
+  const pendingImport = data.universe?.importProposals?.some((item) => item.status === "pending_review") ?? false;
+  const [screen, setScreen] = useState<Screen>(libraryFocus ? (libraryFocus.section === "direction" ? "direction" : libraryFocus.section) : pendingImport ? "import" : "home");
   const [chapterSurface, setChapterSurface] = useState<ChapterSurface>("storyboard");
   const [navOpen, setNavOpen] = useState(true);
   const [seriesTitle, setSeriesTitle] = useState(data.seriesTitle || "Serie");
@@ -78,6 +82,9 @@ export function CineSeriesStudio({
   const [menu, setMenu] = useState(false);
   const [deleteChapterId, setDeleteChapterId] = useState<string | null>(null);
   const [revertOpen, setRevertOpen] = useState(false);
+  const [importError, setImportError] = useState("");
+  const [readingImport, setReadingImport] = useState(false);
+  const universeFileRef = useRef<HTMLInputElement>(null);
   const reversible = canRevertCineSeries(data);
   const cover = srcOf(libraryMaster(data.universe?.locations[0] ?? { references: [] }).assetId)
     || srcOf(libraryMaster(data.universe?.characters[0] ?? { references: [] }).assetId)
@@ -107,6 +114,24 @@ export function CineSeriesStudio({
     setChapterSurface(chapter?.scenes.length ? "storyboard" : "script");
     setScreen("chapter");
     setMenu(false);
+  };
+  const openUniverseFile = () => universeFileRef.current?.click();
+  const readUniverseFile = async (list: FileList | null) => {
+    const files = [...(list ?? [])];
+    if (!files.length || readingImport) return;
+    setReadingImport(true);
+    setImportError("");
+    try {
+      const extracted = await readUniverseFiles(files);
+      if (!extracted.images.length) throw new Error("No he encontrado imágenes separables. Puedes importarlas una a una.");
+      onChange(proposeUniverseImport(data, extracted));
+      setScreen("import");
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "No se ha podido leer el documento.");
+    } finally {
+      setReadingImport(false);
+      if (universeFileRef.current) universeFileRef.current.value = "";
+    }
   };
 
   const counts = {
@@ -158,11 +183,15 @@ export function CineSeriesStudio({
               {!chapters.length && counts.characters === 0 ? (
                 <div className="drop">
                   <h1>Empieza la serie</h1>
-                  <p>Importa imágenes del universo o crea el primer capítulo. No hace falta completar todas las fichas antes del guion.</p>
+                  <p>Importa un documento de dirección o crea el primer capítulo. No hace falta completar todas las fichas antes del guion.</p>
                   <div className="row">
-                    <button type="button" className="primary" onClick={() => setScreen("characters")}>Importar imágenes</button>
+                    <button type="button" className="primary" onClick={openUniverseFile}>Importar universo</button>
+                    <button type="button" className="ghost" onClick={() => setScreen("characters")}>Importar imágenes</button>
+                    {pendingImport ? <button type="button" className="ghost" onClick={() => setScreen("import")}>Revisar universo</button> : null}
                     <button type="button" className="ghost" onClick={() => { onChange(createCineChapter(data)); setScreen("chapter"); setChapterSurface("script"); }}>Crear el primer capítulo</button>
                   </div>
+                  {readingImport ? <p className="note">Leyendo el documento. No se genera ninguna imagen.</p> : null}
+                  {importError ? <p className="note">{importError}</p> : null}
                 </div>
               ) : (
                 <>
@@ -187,13 +216,19 @@ export function CineSeriesStudio({
                       );
                     })}
                   </div>
+                  <div className="row">
+                    <button type="button" className="primary" onClick={openUniverseFile}>Importar universo</button>
+                    {pendingImport ? <button type="button" className="ghost" onClick={() => setScreen("import")}>Revisar universo</button> : null}
+                    {readingImport ? <p className="note">Leyendo el documento. No se genera ninguna imagen.</p> : null}
+                    {importError ? <p className="note">{importError}</p> : null}
+                  </div>
                 </>
               )}
             </section>
           ) : null}
           {screen === "direction" ? <CineUniverseDirection data={data} onChange={onChange} /> : null}
           {screen === "characters" || screen === "locations" || screen === "props" || screen === "voices" || screen === "references" ? (
-            <CineLibraryBoard data={data} section={screen} focusId={libraryFocus?.section === screen ? libraryFocus.id : null} onChange={onChange} onGenerate={onGenerate} />
+            <CineLibraryBoard data={data} section={screen} focusId={libraryFocus?.section === screen ? libraryFocus.id : null} onChange={onChange} onGenerate={onGenerate} onImportUniverse={openUniverseFile} />
           ) : null}
           {screen === "chapter" && active ? (
             <>
@@ -229,8 +264,10 @@ export function CineSeriesStudio({
             </>
           ) : null}
           {screen === "chapter" && !active ? <p className="note">Todavía no hay capítulos.</p> : null}
+          {screen === "import" ? <CineUniverseImportReview data={data} onChange={onChange} /> : null}
         </main>
       </div>
+      <input ref={universeFileRef} className="is-hidden" type="file" multiple accept="application/pdf,.pdf,.docx,image/*" aria-label="Importar universo" onChange={(event) => void readUniverseFile(event.target.files)} />
       {deleteChapterId ? (
         <div className="dialog" role="alertdialog" aria-label="Eliminar capítulo">
           <article>

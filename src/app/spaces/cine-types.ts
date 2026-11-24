@@ -312,6 +312,8 @@ export type CineUniverseImportKind =
   | "composition"
   | "storyboard";
 
+export type CineUniverseImportDisposition = "new" | "complement" | "discard";
+
 export type CineUniverseImportItem = {
   id: string;
   kind: CineUniverseImportKind;
@@ -322,6 +324,15 @@ export type CineUniverseImportItem = {
   page?: number;
   /** null = todavía sin revisar. */
   accepted?: boolean | null;
+  /** new = ficha nueva. complement = vista de una ficha ya propuesta o existente. discard = no entra. */
+  disposition?: CineUniverseImportDisposition;
+  /** Ficha del universo a la que se añade la vista. No sustituye su imagen maestra. */
+  matchId?: string;
+  groupId?: string;
+  parentId?: string;
+  /** explicit = está escrito junto a la imagen. visual = se deduce de la página. proposal = el usuario aún puede corregirlo. */
+  confidence?: "explicit" | "visual" | "proposal";
+  provenance?: { document?: string; page?: number; image?: number };
 };
 
 export type CineUniverseImportProposal = {
@@ -331,6 +342,10 @@ export type CineUniverseImportProposal = {
   status: "pending_review" | "applied" | "discarded";
   items: CineUniverseImportItem[];
   createdAt?: string;
+  /** Texto explícito del documento. No se aplica si la dirección ya tiene notas, salvo directionAccepted. */
+  directionPrompt?: string;
+  directionNote?: string;
+  directionAccepted?: boolean;
 };
 
 export type CineUniverse = {
@@ -1364,6 +1379,9 @@ function normalizeImportProposals(raw: unknown): CineUniverseImportProposal[] | 
       const id = asString(proposal.id);
       const kind = asString(proposal.kind);
       if (!id || !kinds.has(kind as CineUniverseImportKind)) return [];
+      const disposition = asString(proposal.disposition);
+      const confidence = asString(proposal.confidence);
+      const provenance = asRecord(proposal.provenance);
       return [{
         id,
         kind: kind as CineUniverseImportKind,
@@ -1373,6 +1391,18 @@ function normalizeImportProposals(raw: unknown): CineUniverseImportProposal[] | 
         s3Key: asString(proposal.s3Key) || undefined,
         page: typeof proposal.page === "number" ? proposal.page : undefined,
         accepted: typeof proposal.accepted === "boolean" ? proposal.accepted : null,
+        ...(disposition === "new" || disposition === "complement" || disposition === "discard" ? { disposition } : {}),
+        ...(asString(proposal.matchId) ? { matchId: asString(proposal.matchId) } : {}),
+        ...(asString(proposal.groupId) ? { groupId: asString(proposal.groupId) } : {}),
+        ...(asString(proposal.parentId) ? { parentId: asString(proposal.parentId) } : {}),
+        ...(confidence === "explicit" || confidence === "visual" || confidence === "proposal" ? { confidence } : {}),
+        ...(Object.keys(provenance).length ? {
+          provenance: {
+            document: asString(provenance.document) || undefined,
+            page: typeof provenance.page === "number" ? provenance.page : undefined,
+            image: typeof provenance.image === "number" ? provenance.image : undefined,
+          },
+        } : {}),
       }];
     }) : [];
     return {
@@ -1382,6 +1412,9 @@ function normalizeImportProposals(raw: unknown): CineUniverseImportProposal[] | 
       status: status === "applied" || status === "discarded" || status === "pending_review" ? status : "pending_review",
       items,
       createdAt: asString(row.createdAt) || undefined,
+      ...(asString(row.directionPrompt) ? { directionPrompt: asString(row.directionPrompt) } : {}),
+      ...(asString(row.directionNote) ? { directionNote: asString(row.directionNote) } : {}),
+      ...(typeof row.directionAccepted === "boolean" ? { directionAccepted: row.directionAccepted } : {}),
     };
   });
 }

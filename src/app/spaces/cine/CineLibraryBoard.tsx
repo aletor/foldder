@@ -83,12 +83,14 @@ export function CineLibraryBoard({
   focusId,
   onChange,
   onGenerate,
+  onImportUniverse,
 }: {
   data: CineNodeData;
   section: "characters" | "locations" | "props" | "voices" | "references";
   focusId?: string | null;
   onChange: (next: CineNodeData) => void;
   onGenerate?: (request: LibraryGenerateRequest) => void;
+  onImportUniverse?: () => void;
 }) {
   const kind = SECTION_KIND[section];
   const visualKind = kind === "voice" ? null : kind;
@@ -152,6 +154,7 @@ export function CineLibraryBoard({
         <h1>{section === "characters" ? "Personajes" : section === "locations" ? "Localizaciones" : section === "props" ? "Atrezo" : section === "voices" ? "Voces" : "Referencias"}</h1>
         <div className="row">
           <input aria-label="Buscar" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar" style={{ background: "transparent", border: 0, borderBottom: "1px solid #252525", width: 160 }} />
+          {onImportUniverse ? <button type="button" className="ghost" onClick={onImportUniverse}>Importar universo</button> : null}
           {visualKind ? <button type="button" className="primary" onClick={() => { importTarget.current = null; fileRef.current?.click(); }}>Importar imágenes</button> : <button type="button" className="primary" onClick={create}>Nueva voz</button>}
           <button type="button" className="ghost" onClick={create}>Crear ficha</button>
         </div>

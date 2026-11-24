@@ -1,6 +1,6 @@
 # Cine Series Studio — plan maestro
 
-Estado: **aprobado con las decisiones del 24 nov 2026**. Fases 1 a 5 implementadas en la rama `cine-series-phase-1`. Fases 6 a 12 sin empezar. La fase extraordinaria CINE UX REDESIGN está implementada sobre el nodo real y espera la prueba personal. No sustituye a la fase 6 y no la adelanta.
+Estado: **aprobado con las decisiones del 24 nov 2026**. Fases 1 a 6 implementadas en la rama `cine-series-phase-1`. Fases 7 a 12 sin empezar. La fase extraordinaria CINE UX REDESIGN está implementada sobre el nodo real y espera la prueba personal.
 La Fase 2 añade la elección al crear un nodo, la conversión a serie y la navegación Universo / Capítulos. No añade llamadas de pago. Un proyecto antiguo sigue abriéndose como producción individual.
 
 Cine deja de orbitar un único guion y pasa a poder alojar un universo audiovisual permanente del que salen muchos capítulos. La producción individual que existe hoy se conserva tal cual.
@@ -11,7 +11,7 @@ No es otro generador de vídeo. Es un estudio de producción: identidad aprobada
 
 ## 1. Cómo usar este documento
 
-Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1 a 5 están hechas. La Fase 6 no empieza sola. El rediseño visual ya está en el estudio de serie; la fase 6 sigue esperando autorización.
+Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1 a 6 están hechas. La Fase 7 no empieza sola. El rediseño visual ya está en el estudio de serie.
 
 Las decisiones de producto están cerradas en la sección 12.
 
@@ -364,7 +364,9 @@ Las menciones se resuelven contra la biblioteca: resuelta, dudosa o ausente. Cre
 
 ### Fase 6 — Importación inteligente del universo
 
-Adjuntar un PDF, una hoja de personajes, un documento de dirección o un conjunto de imágenes. Cine propone una clasificación: personaje, localización, atrezo, estilo, luz, composición, storyboard. El usuario corrige y aprueba antes de que nada entre en el universo. Si el documento ya trae una referencia válida, no se genera otra. La visión o el OCR de pago solo corre tras confirmar el wallet. Un fallo se enseña y se para.
+Implementada en local, sin créditos. Desde el resumen y la biblioteca, «Importar universo» lee PDF, DOCX e imágenes. Separa las imágenes del archivo, propone personajes, localizaciones y referencias, y no incorpora nada hasta que el usuario aprueba. Un storyboard antiguo entra como referencia de composición, no como capítulo. Una identidad bloqueada no se toca. Una vista nueva de un personaje existente se añade como referencia y no sustituye la imagen maestra. La dirección escrita no se reemplaza.
+
+La visión de pago no está conectada: la ruta de análisis de Cine valora un guion de texto, no un lote de imágenes, y añadir esa estimación tocaría el wallet. La lectura de esta fase no llama a un modelo.
 
 ### Fase 7 — Continuidad de plano a plano
 
@@ -449,11 +451,13 @@ Aprobadas el 24 nov 2026, con estas modificaciones ya incorporadas al plan:
 
 ## 13. Qué sigue
 
-Las fases 1 a 5 están hechas. La Fase 6 (importación inteligente de documentos de dirección al universo) espera autorización expresa. No empieza sola.
+Las fases 1 a 6 están hechas. La Fase 7 (continuidad de plano a plano) espera autorización expresa. No empieza sola.
+
+La Fase 6 lee el documento en local y propone el universo. No crea capítulos, no regenera imágenes que ya están en el archivo y no gasta créditos. La visión de un lote de imágenes queda fuera porque la ruta de pago actual no sabe valorar ese lote.
 
 La corrección de concurrencia de la fase 4 va en el mismo cierre: un resultado de fotograma o de vídeo escribe solo el plano que lo originó. Si ese fotograma cambió mientras se generaba, el resultado queda como alternativa. Si el plano ya no existe, no se recrea.
 
-Después de la fase 5 se pidió CINE UX REDESIGN. El prototipo V2 quedó aprobado y el estudio de serie ya usa ese lenguaje. El motor, la persistencia y las fases 1 a 5 se conservan. La comprobación personal y el lienzo autenticado siguen pendientes. La fase 6 no ha empezado.
+Después de la fase 5 se pidió CINE UX REDESIGN. El prototipo V2 quedó aprobado y el estudio de serie ya usa ese lenguaje. El motor, la persistencia y las fases 1 a 5 se conservan. La comprobación personal y el lienzo autenticado siguen pendientes.
 
 ---
 
@@ -699,6 +703,8 @@ La comprobación del nodo sobre el lienzo autenticado sigue pendiente.
 
 ### Qué sigue
 
-La fase 6 del plan maestro importa documentos de dirección al universo y espera autorización. No está empezada.
+La fase 7 del plan maestro guarda el estado inicial y final de cada plano y lo usa como contexto del plano siguiente. Espera autorización. No está empezada.
 
-La fase extraordinaria CINE UX REDESIGN ya está en el estudio de serie. Conserva el motor, la persistencia y las pruebas de las fases 1 a 5. Espera la prueba personal dentro de Foldder. No adelanta la fase 6.
+La fase 6 ya importa un documento de dirección al universo, en local y sin créditos. No crea capítulos ni sustituye una dirección escrita.
+
+La fase extraordinaria CINE UX REDESIGN ya está en el estudio de serie. Conserva el motor, la persistencia y las pruebas de las fases 1 a 5. Espera la prueba personal dentro de Foldder.
