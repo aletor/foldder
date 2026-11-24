@@ -11,6 +11,7 @@ import {
   CINE_MODE_LABELS,
   CINE_STATUS_LABELS,
   normalizeCineData,
+  readActiveCineChapter,
   type CineImageStudioResult,
   type CineImageStudioSession,
   type CineNodeData,
@@ -213,7 +214,7 @@ const CINE_NODE_HANDLES: StudioCanvasNodeHandleSpec[] = [
 export const CineNode = memo(function CineNode({ id, data, selected }: NodeProps) {
   useFoldderRenderMetric("CineNode", id);
   const nodeData = normalizeCineData(data);
-  const { setNodes, getNodes, fitView } = useReactFlow();
+  const { setNodes, setEdges, getNodes, getEdges, fitView } = useReactFlow();
   const updateNodeInternals = useUpdateNodeInternals();
   const frameRef = useRef<HTMLDivElement | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
@@ -237,6 +238,12 @@ export const CineNode = memo(function CineNode({ id, data, selected }: NodeProps
     nodeId: id,
     nodeType: "cine",
   });
+  const choicePromptedRef = useRef(false);
+  useEffect(() => {
+    if (nodeData.productionChoice !== "pending" || choicePromptedRef.current) return;
+    choicePromptedRef.current = true;
+    openStudio();
+  }, [nodeData.productionChoice, openStudio]);
 
   const sourceScriptText = cineInputSnapshot.sourceScriptText;
   const brandPack = useCineBrandKitRuntime(id);
@@ -271,6 +278,22 @@ export const CineNode = memo(function CineNode({ id, data, selected }: NodeProps
     },
     [id, setNodes],
   );
+
+  const cancelProductionChoice = useCallback(() => {
+    closeStudio();
+    if (nodeData.productionChoice !== "pending") return;
+    const hasWork =
+      nodeData.scenes.length > 0 ||
+      nodeData.characters.length > 0 ||
+      nodeData.backgrounds.length > 0 ||
+      Boolean(nodeData.manualScript?.trim()) ||
+      Boolean(nodeData.sourceScript?.text?.trim()) ||
+      Boolean(nodeData.continuity?.characterSheet || nodeData.continuity?.locationSheet);
+    const linked = getEdges().some((edge) => edge.source === id || edge.target === id);
+    if (hasWork || linked) return;
+    setNodes((nds) => nds.filter((node) => node.id !== id));
+    setEdges((eds) => eds.filter((edge) => edge.source !== id && edge.target !== id));
+  }, [closeStudio, getEdges, id, nodeData, setEdges, setNodes]);
 
   const getOrCreateCineImageStudioNode = useCallback((): string | null => {
     const nodesNow = getNodes() as Array<{ id: string; type?: string; position: { x: number; y: number }; data?: Record<string, unknown> }>;
@@ -376,6 +399,8 @@ export const CineNode = memo(function CineNode({ id, data, selected }: NodeProps
   const hasPreviewAsset = Boolean(previewImage);
   const hasPreview = Boolean(previewImage && previewUrl);
   const hasConnections = brainConnected || Boolean(sourceScriptText.trim());
+  const isSeries = nodeData.productionMode === "series" && nodeData.productionChoice !== "pending";
+  const activeChapter = isSeries ? readActiveCineChapter(nodeData) : null;
   const hasContent =
     nodeData.status !== "empty" ||
     nodeData.scenes.length > 0 ||
@@ -383,13 +408,15 @@ export const CineNode = memo(function CineNode({ id, data, selected }: NodeProps
     nodeData.backgrounds.length > 0 ||
     framesPrepared > 0 ||
     Boolean(nodeData.detected?.logline?.trim());
-  const hasDock = hasConnections || hasContent || hasPreviewAsset;
+  const hasDock = hasConnections || hasContent || hasPreviewAsset || isSeries;
   const isEmpty = !hasDock;
   const connectedOnly = hasConnections && !hasContent && !hasPreviewAsset;
   const studioTouched = hasFoldderStudioTouched(nodeData as Record<string, unknown>);
   const showExteriorTile = hasDock;
 
-  const scriptTitle = nodeData.sourceScript?.title || nodeData.label || nodeData.detected?.logline || "Cine";
+  const scriptTitle = isSeries
+    ? nodeData.seriesTitle || "Serie"
+    : nodeData.sourceScript?.title || nodeData.label || nodeData.detected?.logline || "Cine";
   const inputsLabel = useMemo(() => {
     const parts: string[] = [];
     if (sourceScriptText.trim()) parts.push("Guion");
@@ -399,12 +426,15 @@ export const CineNode = memo(function CineNode({ id, data, selected }: NodeProps
   const scenesLabel = `${nodeData.scenes.length} escena${nodeData.scenes.length === 1 ? "" : "s"}`;
   const castLabel = `${nodeData.characters.length} personaje${nodeData.characters.length === 1 ? "" : "s"}`;
   const framesLabel = `${framesPrepared}/${framesTotal || 0}`;
-  const statusLabel =
-    isEmpty
+  const statusLabel = isSeries
+    ? CINE_STATUS_LABELS[nodeData.status] ?? nodeData.status
+    : isEmpty
       ? "Vacío"
       : connectedOnly
         ? "Conectado"
         : CINE_STATUS_LABELS[nodeData.status] ?? nodeData.status;
+  const chapterCountLabel = `${nodeData.chapters?.length ?? 0}`;
+  const activeChapterLabel = activeChapter?.title || "—";
   const previewLine = hasPreview && previewImage
     ? `${previewImage.label} · ${previewImage.title}`
     : hasContent
@@ -618,12 +648,22 @@ export const CineNode = memo(function CineNode({ id, data, selected }: NodeProps
                   {previewLine}
                 </p>
                 <FoldderNodeContentMeta>
-                  <FoldderNodeContentMetaRow label="Modo" value={modeLabel} />
-                  <FoldderNodeContentMetaRow label="Entradas" value={inputsLabel} />
-                  <FoldderNodeContentMetaRow label="Escenas" value={scenesLabel} />
-                  <FoldderNodeContentMetaRow label="Reparto" value={castLabel} />
-                  <FoldderNodeContentMetaRow label="Frames" value={framesLabel} />
-                  <FoldderNodeContentMetaRow label="Estado" value={statusLabel} variant="status" />
+                  {isSeries ? (
+                    <>
+                      <FoldderNodeContentMetaRow label="Capítulos" value={chapterCountLabel} />
+                      <FoldderNodeContentMetaRow label="Capítulo" value={activeChapterLabel} />
+                      <FoldderNodeContentMetaRow label="Estado" value={statusLabel} variant="status" />
+                    </>
+                  ) : (
+                    <>
+                      <FoldderNodeContentMetaRow label="Modo" value={modeLabel} />
+                      <FoldderNodeContentMetaRow label="Entradas" value={inputsLabel} />
+                      <FoldderNodeContentMetaRow label="Escenas" value={scenesLabel} />
+                      <FoldderNodeContentMetaRow label="Reparto" value={castLabel} />
+                      <FoldderNodeContentMetaRow label="Frames" value={framesLabel} />
+                      <FoldderNodeContentMetaRow label="Estado" value={statusLabel} variant="status" />
+                    </>
+                  )}
                 </FoldderNodeContentMeta>
               </FoldderNodeContentDockMain>
               <FoldderNodeContentDockActions className="cine-node-dock-actions">
@@ -645,6 +685,7 @@ export const CineNode = memo(function CineNode({ id, data, selected }: NodeProps
           data={nodeData}
           onChange={patchData}
           onClose={() => closeStudio()}
+          onCancelProductionChoice={cancelProductionChoice}
           brainConnected={brainConnected}
           brandPack={brandPack}
           sourceScriptText={sourceScriptText}

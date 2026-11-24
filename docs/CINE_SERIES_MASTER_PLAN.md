@@ -1,7 +1,7 @@
 # Cine Series Studio — plan maestro
 
-Estado: **aprobado con las decisiones del 24 nov 2026**. Fase 1 implementada en la rama `cine-series-phase-1`. Fases 2 a 12 sin empezar.
-La Fase 1 no cambia la interfaz ni añade llamadas de pago. Un proyecto antiguo sigue abriéndose como producción individual.
+Estado: **aprobado con las decisiones del 24 nov 2026**. Fase 1 y Fase 2 implementadas en la rama `cine-series-phase-1`. Fases 3 a 12 sin empezar.
+La Fase 2 añade la elección al crear un nodo, la conversión a serie y la navegación Universo / Capítulos. No añade llamadas de pago. Un proyecto antiguo sigue abriéndose como producción individual.
 
 Cine deja de orbitar un único guion y pasa a poder alojar un universo audiovisual permanente del que salen muchos capítulos. La producción individual que existe hoy se conserva tal cual.
 
@@ -11,7 +11,7 @@ No es otro generador de vídeo. Es un estudio de producción: identidad aprobada
 
 ## 1. Cómo usar este documento
 
-Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. La Fase 1 ya está autorizada y hecha. La Fase 2 no empieza sola.
+Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1 y 2 están hechas. La Fase 3 no empieza sola.
 
 Las decisiones de producto están cerradas en la sección 12.
 
@@ -330,6 +330,8 @@ Tipos, `normalizeCineData`, `readCineProductionMode`, `readActiveCineChapter`. S
 
 ### Fase 2 — Crear en individual o en serie, y cáscara de navegación
 
+**Hecha** en `cine-series-phase-1`. Detalle en la sección 15.
+
 Al soltar un nodo Cine nuevo, el usuario elige producción individual o serie. La elección escribe `productionMode` y, si es serie, un universo vacío y cero capítulos. Convertir una individual existente copia dirección, reparto y fondos al universo y el guion con sus escenas al capítulo 1, con confirmación. Cancelar no escribe. Un proyecto antiguo no muestra el selector.
 
 Navegación Universo / Capítulo solo si `productionMode` es `series`. El modo individual se ve como hoy.
@@ -445,7 +447,7 @@ Aprobadas el 24 nov 2026, con estas modificaciones ya incorporadas al plan:
 
 ## 13. Qué sigue
 
-La Fase 1 está hecha y no se continúa sola. La Fase 2 (elegir individual o serie al crear el nodo, convertir una individual, y la cáscara Universo / Capítulo) espera autorización expresa. No incluye análisis, generación ni vídeo.
+Las fases 1 y 2 están hechas. La Fase 3 (biblioteca: varias referencias, versiones, aprobar, bloquear y guardar un fotograma como referencia reutilizable) espera autorización expresa. No incluye análisis nuevo, generación ni vídeo.
 
 ---
 
@@ -478,8 +480,52 @@ Qué persiste, solo si el JSON lo trae (un proyecto viejo no gana universo ni ca
 
 ### Límites conocidos
 
-La `media_list` aún no emite los capítulos. Un nodo serie, cuando exista la UI, seguiría exportando solo las escenas de la raíz hasta la fase 12. El alcance elegido ya queda guardado.
+La `media_list` aún no emite los capítulos. La serie, ya con interfaz, sigue exportando las escenas de la raíz hasta la fase 12. El alcance elegido ya queda guardado.
 
 Los fotogramas de control se guardan en `frames.controls`. El rol del fotograma sigue siendo único, inicio o final, para no romper el studio actual.
 
 La cola de lote solo se normaliza. No ejecuta nada.
+
+---
+
+## 15. Estado real de la Fase 2
+
+Implementada. Sin llamadas de pago y sin reconstruir el studio individual.
+
+Qué hace:
+
+- Un nodo soltado en el lienzo lleva `productionChoice: "pending"` y abre el selector. Individual escribe `productionMode: "single"` y quita la marca. Serie escribe el modo, un nombre y un universo vacío, con cero capítulos.
+- Cancelar cierra el selector. Si el nodo sigue vacío y no tiene cables, se elimina. No se escribe un universo a medias. Los demás nodos no se tocan.
+- Un proyecto sin esa marca abre como individual. Tras elegir, guardar y recargar, el selector no vuelve.
+- En serie, el studio tiene dos zonas: Universo (dirección, personajes, localizaciones, atrezo, voces, referencias) y Capítulos (lista con scroll y capítulo activo). Los estados vacíos no tienen botones de generar, importar ni añadir capítulo.
+- El nombre de la serie y el del capítulo activo se editan y se guardan.
+- «Convertir en serie» pide confirmación. Copia dirección, reparto, fondos, hojas de continuidad, guion y planos al universo y al capítulo 1, con los mismos ids de asset. La producción de la raíz no se mueve, así que `media_list` sigue igual. Una segunda conversión no duplica el capítulo.
+- «Volver a individual» existe mientras haya como mucho un capítulo y no haya fichas que solo viven en la serie (atrezo, voces, look, referencias reutilizables). Cancelar la confirmación no escribe.
+- El nodo sigue siendo uno. En serie, el dock muestra nombre, número de capítulos, capítulo activo y estado. Preview, handles y conexiones se mantienen.
+- El modo individual conserva sus seis pasos. El único control nuevo es «Serie».
+
+### Criterios de aceptación
+
+| Criterio | Estado |
+|---|---|
+| Crear una producción individual nueva | Cumplido |
+| Crear una serie nueva, con universo vacío y cero capítulos | Cumplido |
+| Cancelar no deja una serie a medias; un nodo vacío y suelto se retira | Cumplido |
+| Guardar y recargar conserva el modo elegido y no reabre el selector | Cumplido en el modelo (`productionChoice` solo si sigue pendiente) |
+| Un proyecto anterior abre como individual, sin selector | Cumplido |
+| Convertir conserva personajes, localizaciones, continuidad, planos, imágenes, vídeo, aprobaciones y duraciones, sin duplicar assets | Cumplido |
+| Cancelar la conversión no modifica la producción | Cumplido |
+| La conversión repetida no duplica el capítulo | Cumplido |
+| Navegación Universo / Capítulos y estados vacíos | Cumplido |
+| `media_list` de la producción convertida coincide con la anterior | Cumplido |
+| Regresión de la Fase 1 | Cumplido |
+
+### Límites de esta fase
+
+La `media_list` de una serie sigue saliendo de la producción raíz, no del capítulo activo. No hay botón de entrega episódica. La salida por capítulo es la fase 12.
+
+La dirección del universo se muestra. Editarla, generar fichas y crear capítulos nuevos llegan en las fases 3 y 4. Una serie recién creada no tiene capítulo hasta que se convierta una individual que ya tenía guion, o hasta esa fase.
+
+El guion que solo está conectado por un cable, y todavía no está guardado en el nodo, no entra solo en el capítulo 1. La conexión permanece.
+
+«Volver a individual» desaparece cuando hay un segundo capítulo o una ficha exclusiva de la serie. Esta fase no crea ni lo uno ni lo otro.

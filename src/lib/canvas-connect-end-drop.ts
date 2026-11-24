@@ -273,6 +273,7 @@ export function defaultDataForCanvasDropNode(nodeType: string): Record<string, u
     case "cine":
       return {
         label: "Cine",
+        productionChoice: "pending",
         manualScript: "",
         mode: "short_film",
         status: "empty",

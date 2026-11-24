@@ -700,6 +700,9 @@ export type CineBatchQueue = {
 export type CineNodeData = {
   label?: string;
   productionMode?: CineProductionMode;
+  /** Presente solo mientras un nodo nuevo no ha elegido individual o serie. */
+  productionChoice?: "pending";
+  seriesTitle?: string;
   sourceScript?: {
     nodeId?: string;
     text: string;
@@ -1525,6 +1528,8 @@ export function normalizeCineData(raw: unknown): CineNodeData {
     ...base,
     label: asString(row.label, base.label),
     productionMode: row.productionMode === "series" ? "series" : "single",
+    ...(row.productionChoice === "pending" ? { productionChoice: "pending" as const } : {}),
+    ...(asString(row.seriesTitle).trim() ? { seriesTitle: asString(row.seriesTitle).trim() } : {}),
     manualScript: asString(row.manualScript),
     sourceScript: sourceScript.text
       ? {

@@ -101,6 +101,9 @@ import {
 } from "./cine-engine";
 import type { MediaListItem } from "./media-list-output";
 import { StudioNodePortal } from "./studio-node/studio-node-architecture";
+import { CineProductionChoice } from "./cine/CineProductionChoice";
+import { CineSeriesStudio } from "./cine/CineSeriesStudio";
+import { chooseCineSeriesProduction, commitCineIndividualProduction, convertCineIndividualToSeries } from "./cine-series-setup";
 import { geminiGenerateWithServerProgress } from "@/lib/gemini-generate-stream-client";
 import { stableKnowledgeFileUrlFromKey, tryExtractKnowledgeFilesKeyFromUrl } from "@/lib/s3-media-hydrate";
 import {
@@ -168,6 +171,7 @@ export type CineStudioProps = {
   initialTab?: CineStudioTab;
   initialSceneId?: string;
   onOpenImageStudio?: (session: Omit<CineImageStudioSession, "nanoNodeId">) => void;
+  onCancelProductionChoice?: () => void;
 };
 
 const aspectRatios: CineAspectRatio[] = ["16:9", "9:16", "1:1", "4:5", "2.39:1"];
@@ -918,6 +922,7 @@ export function CineStudio({
   initialTab,
   initialSceneId,
   onOpenImageStudio,
+  onCancelProductionChoice,
 }: CineStudioProps) {
   const [activeTab, setActiveTab] = useState<CineStudioTab>(initialTab ?? "direction");
   const [promptPreview, setPromptPreview] = useState<{ title: string; prompt: string; negativePrompt?: string; details?: Array<[string, string]> } | null>(null);
@@ -933,6 +938,7 @@ export function CineStudio({
   const [showStoryboardDetails, setShowStoryboardDetails] = useState(false);
   const [videoPrepareSummary, setVideoPrepareSummary] = useState<string>("");
   const [generationMessage, setGenerationMessage] = useState("");
+  const [convertOpen, setConvertOpen] = useState(false);
   const staleVideoRecoveryRef = useRef("");
   /** Evita carrera: el padre re-renderiza tras onChange antes de que generatingTarget esté activo. */
   const videoGenerationInFlightRef = useRef<string | null>(null);
@@ -1715,6 +1721,26 @@ export function CineStudio({
     }
   };
 
+  if (safeData.productionChoice === "pending") {
+    return (
+      <StudioNodePortal>
+        <CineProductionChoice
+          onIndividual={() => onChange(commitCineIndividualProduction(safeData))}
+          onSeries={() => onChange(chooseCineSeriesProduction(safeData))}
+          onCancel={onCancelProductionChoice ?? onClose}
+        />
+      </StudioNodePortal>
+    );
+  }
+
+  if (safeData.productionMode === "series") {
+    return (
+      <StudioNodePortal>
+        <CineSeriesStudio data={safeData} onChange={onChange} onClose={onClose} />
+      </StudioNodePortal>
+    );
+  }
+
   const shell = (
     <div
       className="fixed inset-0 z-[100090] flex flex-col bg-[#0b0f14] text-white"
@@ -1763,9 +1789,20 @@ export function CineStudio({
             <div className="mx-auto max-w-7xl" data-cine-direction-panel>
               <DirectionHeaderBar
                 action={
-                  <ChromeIconButton onClick={() => setActiveTab("script")} title="Ir al guion">
-                    <BookOpen size={14} strokeWidth={2} />
-                  </ChromeIconButton>
+                  <>
+                    <button
+                      type="button"
+                      data-cine-convert
+                      title="Convertir en serie"
+                      className="flex h-10 items-center px-3 text-[10px] font-black uppercase tracking-[0.08em] text-white/45 transition hover:bg-white/[0.06] hover:text-white"
+                      onClick={() => setConvertOpen(true)}
+                    >
+                      Serie
+                    </button>
+                    <ChromeIconButton onClick={() => setActiveTab("script")} title="Ir al guion">
+                      <BookOpen size={14} strokeWidth={2} />
+                    </ChromeIconButton>
+                  </>
                 }
               >
                 <DirectionStatRow>
@@ -2544,6 +2581,26 @@ export function CineStudio({
                   <pre className="whitespace-pre-wrap border border-rose-400/15 bg-rose-400/8 p-4 text-xs leading-relaxed text-rose-50/68">{promptPreview.negativePrompt}</pre>
                 </>
               ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {convertOpen ? (
+        <div className="fixed inset-0 z-[100110] flex items-center justify-center bg-black/70 px-6" role="alertdialog" aria-label="Convertir en serie">
+          <div className="w-full max-w-md">
+            <p className="text-sm leading-relaxed text-white">El reparto, los fondos y este guion pasan al capítulo 1. Los medios y las conexiones se conservan.</p>
+            <div className="mt-6 flex gap-3">
+              <PillButton type="button" data-cine-convert-cancel onClick={() => setConvertOpen(false)}>Cancelar</PillButton>
+              <PrimaryButton
+                type="button"
+                data-cine-convert-confirm
+                onClick={() => {
+                  setConvertOpen(false);
+                  onChange(convertCineIndividualToSeries(safeData));
+                }}
+              >
+                Convertir
+              </PrimaryButton>
             </div>
           </div>
         </div>
