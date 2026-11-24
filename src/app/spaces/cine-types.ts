@@ -103,6 +103,8 @@ export type CineLibraryReference = {
   assetId?: string;
   s3Key?: string;
   role: CineLibraryReferenceRole;
+  /** Cuerpo entero, perfil, planta, luz… Una referencia no es una versión. */
+  classification?: string;
   note?: string;
   versionId?: string;
   origin?: {
@@ -168,6 +170,19 @@ export type CineVisualDirection = {
   visualCapsuleIds?: string[];
 };
 
+export type CineIdentityVariant = {
+  id: string;
+  name: string;
+  wardrobe?: string;
+  note?: string;
+};
+
+export type CineLocationZone = {
+  id: string;
+  name: string;
+  note?: string;
+};
+
 export type CineCharacter = {
   id: string;
   name: string;
@@ -185,7 +200,11 @@ export type CineCharacter = {
   approvedImageS3Key?: string;
   lockedTraits: string[];
   wardrobe?: string;
+  personality?: string;
+  appearance?: string;
   emotionalRange?: string[];
+  /** Mismo personaje, otro vestuario o estado. No es una ficha nueva. */
+  variants?: CineIdentityVariant[];
   notes?: string;
   isLocked?: boolean;
   aliases?: string[];
@@ -213,6 +232,8 @@ export type CineBackground = {
   palette?: string[];
   textures?: string[];
   lockedElements?: string[];
+  spatialNotes?: string;
+  zones?: CineLocationZone[];
   notes?: string;
   isLocked?: boolean;
   aliases?: string[];
@@ -227,6 +248,15 @@ export type CineProp = {
   description: string;
   visualPrompt: string;
   negativePrompt?: string;
+  material?: string;
+  color?: string;
+  relativeScale?: string;
+  characterId?: string;
+  locationId?: string;
+  referenceImageAssetId?: string;
+  referenceImageS3Key?: string;
+  approvedImageAssetId?: string;
+  approvedImageS3Key?: string;
   aliases?: string[];
   references?: CineLibraryReference[];
   versions?: CineAssetVersion[];
@@ -246,13 +276,17 @@ export type CineVoice = {
   notes?: string;
 };
 
-export type CineLookKind = "style" | "lighting" | "photography" | "animation" | "composition";
+export type CineLookKind = "style" | "lighting" | "photography" | "animation" | "composition" | "texture" | "color" | "framing";
 
 export type CineLookRef = {
   id: string;
   name: string;
   kind: CineLookKind;
   description?: string;
+  referenceImageAssetId?: string;
+  referenceImageS3Key?: string;
+  approvedImageAssetId?: string;
+  approvedImageS3Key?: string;
   references?: CineLibraryReference[];
   versions?: CineAssetVersion[];
   libraryStatus?: CineLibraryStatus;
@@ -522,6 +556,14 @@ export type CineImageStudioSession = {
   brandStyleImageUrls?: string[];
   returnTab: "reparto" | "fondos" | "storyboard";
   returnSceneId?: string;
+  /** Si viene informado, el resultado entra en la biblioteca y no pisa la maestra. */
+  libraryTarget?: {
+    scope: "universe";
+    kind: "character" | "location" | "prop" | "look";
+    id: string;
+    intent: "version" | "complement";
+    classification?: string;
+  };
   mode: "generate" | "edit";
   metadata?: {
     generatedFrom: "cine-node";
@@ -1012,6 +1054,7 @@ function normalizeLibraryReferences(raw: unknown): CineLibraryReference[] | unde
       s3Key: asString(row.s3Key) || undefined,
       role: LIBRARY_REFERENCE_ROLES.has(role as CineLibraryReferenceRole) ? role as CineLibraryReferenceRole : "extra",
       note: asString(row.note) || undefined,
+      classification: asString(row.classification) || undefined,
       versionId: asString(row.versionId) || undefined,
       origin: originValue.chapterId || originValue.sceneId || originValue.frameId ? originValue : undefined,
       createdAt: asString(row.createdAt) || undefined,
@@ -1116,6 +1159,28 @@ function normalizeVideoPlan(raw: unknown): CineVideoPlan {
   };
 }
 
+function normalizeIdentityVariants(raw: unknown): CineIdentityVariant[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item): CineIdentityVariant[] => {
+    const row = asRecord(item);
+    const id = asString(row.id);
+    const name = asString(row.name);
+    if (!id || !name) return [];
+    return [{ id, name, wardrobe: asString(row.wardrobe) || undefined, note: asString(row.note) || undefined }];
+  });
+}
+
+function normalizeLocationZones(raw: unknown): CineLocationZone[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item): CineLocationZone[] => {
+    const row = asRecord(item);
+    const id = asString(row.id);
+    const name = asString(row.name);
+    if (!id || !name) return [];
+    return [{ id, name, note: asString(row.note) || undefined }];
+  });
+}
+
 function normalizeProps(raw: unknown): CineProp[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((item, index) => {
@@ -1127,6 +1192,15 @@ function normalizeProps(raw: unknown): CineProp[] {
       visualPrompt: asString(row.visualPrompt),
       negativePrompt: asString(row.negativePrompt) || undefined,
       notes: asString(row.notes) || undefined,
+      material: asString(row.material) || undefined,
+      color: asString(row.color) || undefined,
+      relativeScale: asString(row.relativeScale) || undefined,
+      characterId: asString(row.characterId) || undefined,
+      locationId: asString(row.locationId) || undefined,
+      referenceImageAssetId: asString(row.referenceImageAssetId) || undefined,
+      referenceImageS3Key: asString(row.referenceImageS3Key) || undefined,
+      approvedImageAssetId: asString(row.approvedImageAssetId) || undefined,
+      approvedImageS3Key: asString(row.approvedImageS3Key) || undefined,
       isLocked: Boolean(row.isLocked),
       ...libraryIdentity(row),
     };
@@ -1152,7 +1226,7 @@ function normalizeVoices(raw: unknown): CineVoice[] {
 
 function normalizeLookRefs(raw: unknown): CineLookRef[] {
   if (!Array.isArray(raw)) return [];
-  const kinds = new Set<CineLookKind>(["style", "lighting", "photography", "animation", "composition"]);
+  const kinds = new Set<CineLookKind>(["style", "lighting", "photography", "animation", "composition", "texture", "color", "framing"]);
   return raw.map((item, index) => {
     const row = asRecord(item);
     const kind = asString(row.kind);
@@ -1161,6 +1235,10 @@ function normalizeLookRefs(raw: unknown): CineLookRef[] {
       name: asString(row.name, `Referencia ${index + 1}`),
       kind: kinds.has(kind as CineLookKind) ? kind as CineLookKind : "style",
       description: asString(row.description) || undefined,
+      referenceImageAssetId: asString(row.referenceImageAssetId) || undefined,
+      referenceImageS3Key: asString(row.referenceImageS3Key) || undefined,
+      approvedImageAssetId: asString(row.approvedImageAssetId) || undefined,
+      approvedImageS3Key: asString(row.approvedImageS3Key) || undefined,
       notes: asString(row.notes) || undefined,
       isLocked: Boolean(row.isLocked),
       ...libraryIdentity(row),
@@ -1417,7 +1495,10 @@ export function normalizeCineData(raw: unknown): CineNodeData {
           approvedImageS3Key: asString(character.approvedImageS3Key) || undefined,
           lockedTraits: asStringArray(character.lockedTraits),
           wardrobe: asString(character.wardrobe),
+          ...(asString(character.personality) ? { personality: asString(character.personality) } : {}),
+          ...(asString(character.appearance) ? { appearance: asString(character.appearance) } : {}),
           emotionalRange: asStringArray(character.emotionalRange),
+          ...(Array.isArray(character.variants) ? { variants: normalizeIdentityVariants(character.variants) } : {}),
           notes: asString(character.notes),
           isLocked: Boolean(character.isLocked),
           ...libraryIdentity(character),
@@ -1450,6 +1531,8 @@ export function normalizeCineData(raw: unknown): CineNodeData {
           palette: asStringArray(background.palette),
           textures: asStringArray(background.textures),
           lockedElements: asStringArray(background.lockedElements),
+          ...(asString(background.spatialNotes) ? { spatialNotes: asString(background.spatialNotes) } : {}),
+          ...(Array.isArray(background.zones) ? { zones: normalizeLocationZones(background.zones) } : {}),
           notes: asString(background.notes),
           isLocked: Boolean(background.isLocked),
           ...libraryIdentity(background),

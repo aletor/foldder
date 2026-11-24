@@ -46,14 +46,17 @@ function emptyUniverse(data: CineNodeData): CineUniverse {
 }
 
 function withoutSeriesShell(data: CineNodeData): CineNodeData {
-  const next: CineNodeData = { ...data, productionMode: "single" };
-  delete next.productionChoice;
-  delete next.seriesTitle;
-  delete next.universe;
-  delete next.chapters;
-  delete next.activeChapterId;
-  delete next.selectedChapterIds;
-  return next;
+  // undefined explícito: patchData hace merge con el data anterior y un `delete` no limpia la clave.
+  return {
+    ...data,
+    productionMode: "single",
+    productionChoice: undefined,
+    seriesTitle: undefined,
+    universe: undefined,
+    chapters: undefined,
+    activeChapterId: undefined,
+    selectedChapterIds: undefined,
+  };
 }
 
 export function commitCineIndividualProduction(data: CineNodeData): CineNodeData {
@@ -62,16 +65,15 @@ export function commitCineIndividualProduction(data: CineNodeData): CineNodeData
 
 export function commitCineSeriesProduction(data: CineNodeData): CineNodeData {
   if (data.productionMode === "series" && data.productionChoice !== "pending") return data;
-  const next: CineNodeData = {
+  return {
     ...data,
     productionMode: "series",
+    productionChoice: undefined,
     seriesTitle: data.seriesTitle?.trim() || defaultSeriesTitle(data),
     universe: emptyUniverse(data),
     chapters: [],
+    activeChapterId: undefined,
   };
-  delete next.productionChoice;
-  delete next.activeChapterId;
-  return next;
 }
 
 function seriesOnlyAssets(data: CineNodeData): boolean {
@@ -95,7 +97,14 @@ export function canRevertCineSeries(data: CineNodeData): boolean {
 
 export function revertCineSeriesToIndividual(data: CineNodeData): CineNodeData {
   if (!canRevertCineSeries(data)) return data;
-  return withoutSeriesShell(data);
+  const universe = data.universe;
+  return withoutSeriesShell({
+    ...data,
+    visualDirection: universe?.visualDirection ?? data.visualDirection,
+    characters: universe?.characters?.length ? universe.characters : data.characters,
+    backgrounds: universe?.locations?.length ? universe.locations : data.backgrounds,
+    continuity: universe?.continuity ?? data.continuity,
+  });
 }
 
 export function convertCineIndividualToSeries(
@@ -124,9 +133,10 @@ export function convertCineIndividualToSeries(
     approvals: {},
     pinnedReferences: [],
   };
-  const next: CineNodeData = {
+  return {
     ...data,
     productionMode: "series",
+    productionChoice: undefined,
     seriesTitle: data.seriesTitle?.trim() || defaultSeriesTitle(data),
     universe: {
       visualDirection: clone(data.visualDirection),
@@ -141,8 +151,6 @@ export function convertCineIndividualToSeries(
     chapters: [chapter],
     activeChapterId: chapterId,
   };
-  delete next.productionChoice;
-  return next;
 }
 
 /** Serie nueva vacía, o conversión si la individual ya tiene material. */

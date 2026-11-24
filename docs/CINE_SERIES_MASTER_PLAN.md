@@ -1,6 +1,6 @@
 # Cine Series Studio — plan maestro
 
-Estado: **aprobado con las decisiones del 24 nov 2026**. Fase 1 y Fase 2 implementadas en la rama `cine-series-phase-1`. Fases 3 a 12 sin empezar.
+Estado: **aprobado con las decisiones del 24 nov 2026**. Fases 1, 2 y 3 implementadas en la rama `cine-series-phase-1`. Fases 4 a 12 sin empezar.
 La Fase 2 añade la elección al crear un nodo, la conversión a serie y la navegación Universo / Capítulos. No añade llamadas de pago. Un proyecto antiguo sigue abriéndose como producción individual.
 
 Cine deja de orbitar un único guion y pasa a poder alojar un universo audiovisual permanente del que salen muchos capítulos. La producción individual que existe hoy se conserva tal cual.
@@ -11,7 +11,7 @@ No es otro generador de vídeo. Es un estudio de producción: identidad aprobada
 
 ## 1. Cómo usar este documento
 
-Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1 y 2 están hechas. La Fase 3 no empieza sola.
+Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1, 2 y 3 están hechas. La Fase 4 no empieza sola.
 
 Las decisiones de producto están cerradas en la sección 12.
 
@@ -340,11 +340,9 @@ Sin llamadas de pago.
 
 ### Fase 3 — Biblioteca, versiones y referencias reutilizables
 
-Fichas con varias referencias, historial, aprobar, bloquear y recuperar una versión anterior. Alta manual e importación de imagen, sin modelo. Atrezo y look usan la misma card. Generar la ficha reutiliza la generación 2K actual; el resultado cae en la ficha, no en una escena.
+**Hecha** en `cine-series-phase-1`. Detalle en la sección 16.
 
-“Guardar como referencia reutilizable” en un fotograma aprobado escribe en `universe.reusableReferences` con el origen (capítulo, plano, fotograma). No cambia la referencia maestra ni los pins de otros capítulos.
-
-Bloquear impide regenerar esa ficha. Desbloquear es explícito.
+La biblioteca vive en el universo: personajes, localizaciones, atrezo, voces y referencias. Cada ficha visual distingue imagen maestra, referencias complementarias y versiones. Importar archivos no llama a ningún modelo. Generar reutiliza Image Creation y el resultado no sustituye la maestra.
 
 ### Fase 4 — Capítulos con el pipeline actual
 
@@ -447,7 +445,7 @@ Aprobadas el 24 nov 2026, con estas modificaciones ya incorporadas al plan:
 
 ## 13. Qué sigue
 
-Las fases 1 y 2 están hechas. La Fase 3 (biblioteca: varias referencias, versiones, aprobar, bloquear y guardar un fotograma como referencia reutilizable) espera autorización expresa. No incluye análisis nuevo, generación ni vídeo.
+Las fases 1, 2 y 3 están hechas. La Fase 4 (capítulos como contenedores del pipeline actual, con tres aprobaciones y regeneración de un solo plano) espera autorización expresa. No incluye análisis nuevo ni vídeo nuevo.
 
 ---
 
@@ -494,8 +492,8 @@ Implementada. Sin llamadas de pago y sin reconstruir el studio individual.
 
 Qué hace:
 
-- Un nodo soltado en el lienzo lleva `productionChoice: "pending"` y abre el selector. Individual escribe `productionMode: "single"` y quita la marca. Serie escribe el modo, un nombre y un universo vacío, con cero capítulos.
-- Cancelar cierra el selector. Si el nodo sigue vacío y no tiene cables, se elimina. No se escribe un universo a medias. Los demás nodos no se tocan.
+- Un nodo soltado en el lienzo lleva `productionChoice: "pending"` y se queda en el canvas como el resto (tile + Empezar). El selector solo aparece al abrir Studio. Individual escribe `productionMode: "single"` y quita la marca. Serie escribe el modo, un nombre y un universo vacío, con cero capítulos.
+- Cancelar cierra el selector y deja el nodo en el lienzo, todavía pendiente. No se escribe un universo a medias. Los demás nodos no se tocan.
 - Un proyecto sin esa marca abre como individual. Tras elegir, guardar y recargar, el selector no vuelve.
 - En serie, el studio tiene dos zonas: Universo (dirección, personajes, localizaciones, atrezo, voces, referencias) y Capítulos (lista con scroll y capítulo activo). Los estados vacíos no tienen botones de generar, importar ni añadir capítulo.
 - El nombre de la serie y el del capítulo activo se editan y se guardan.
@@ -510,7 +508,7 @@ Qué hace:
 |---|---|
 | Crear una producción individual nueva | Cumplido |
 | Crear una serie nueva, con universo vacío y cero capítulos | Cumplido |
-| Cancelar no deja una serie a medias; un nodo vacío y suelto se retira | Cumplido |
+| Cancelar no deja una serie a medias; el nodo permanece en el lienzo pendiente | Cumplido |
 | Guardar y recargar conserva el modo elegido y no reabre el selector | Cumplido en el modelo (`productionChoice` solo si sigue pendiente) |
 | Un proyecto anterior abre como individual, sin selector | Cumplido |
 | Convertir conserva personajes, localizaciones, continuidad, planos, imágenes, vídeo, aprobaciones y duraciones, sin duplicar assets | Cumplido |
@@ -524,8 +522,62 @@ Qué hace:
 
 La `media_list` de una serie sigue saliendo de la producción raíz, no del capítulo activo. No hay botón de entrega episódica. La salida por capítulo es la fase 12.
 
-La dirección del universo se muestra. Editarla, generar fichas y crear capítulos nuevos llegan en las fases 3 y 4. Una serie recién creada no tiene capítulo hasta que se convierta una individual que ya tenía guion, o hasta esa fase.
+La dirección del universo se edita desde la fase 3. Crear capítulos nuevos llega en la fase 4. Una serie recién creada no tiene capítulo hasta que se convierta una individual que ya tenía guion, o hasta esa fase.
 
 El guion que solo está conectado por un cable, y todavía no está guardado en el nodo, no entra solo en el capítulo 1. La conexión permanece.
 
-«Volver a individual» desaparece cuando hay un segundo capítulo o una ficha exclusiva de la serie. Esta fase no crea ni lo uno ni lo otro.
+«Volver a individual» desaparece cuando hay un segundo capítulo o una ficha exclusiva de la serie. Si la vuelta sigue permitida, personajes, localizaciones, dirección y continuidad del universo se copian a la producción individual.
+
+---
+
+## 16. Estado real de la Fase 3
+
+Implementada. La biblioteca se puede construir solo con imágenes importadas. Las pruebas no llaman a APIs de pago.
+
+Qué hace:
+
+- La dirección del universo se edita con los controles de Cine (pieza, formato, estilo, color, luz, cámara y notas) y puede recibir referencias de aspecto. Se guarda en el universo y se refleja en la dirección de la raíz.
+- Personajes, localizaciones, atrezo, voces y referencias se crean, importan, renombran, duplican y eliminan desde una rejilla. La ficha detallada deja la imagen delante y esconde el texto hasta que se abre.
+- La primera imagen importada es la maestra de trabajo. Las siguientes son referencias, no versiones. Una generación entra como versión y, si se pide una vista complementaria, también como referencia. No sustituye una maestra aprobada.
+- Sustituir una maestra aprobada pide confirmación. Una ficha bloqueada no acepta ese cambio ni una regeneración de la maestra. Sí acepta una vista complementaria.
+- Las referencias se clasifican (cuerpo, perfil, planta, luz, etc.). Un personaje puede tener variantes de vestuario. Una localización puede nombrar zonas internas. No hay motor de continuidad espacial.
+- Una voz guarda idioma, descripción, personaje asociado y una muestra importada que se puede reproducir. No hay síntesis.
+- «Guardar referencia» en un fotograma ya visible del capítulo escribe `reusableReferences` con el origen. No toca maestras ni pins. El acceso desde un storyboard episódico queda para la fase 4.
+- Eliminar una ficha con planos, pins, voces o atrezo que dependen de ella se rechaza y se nombran esas dependencias.
+- El regreso desde Image Creation abre la ficha de la serie, el recurso y la versión. El resultado se escribe en esa ficha.
+- Si la serie todavía puede volver a individual, los personajes, las localizaciones, la dirección y la continuidad editados en el universo vuelven a la raíz. Atrezo, voces, look y referencias reutilizables siguen impidiendo esa vuelta.
+- `media_list` sigue saliendo de la producción raíz.
+
+### Criterios de aceptación
+
+| Criterio | Estado |
+|---|---|
+| Editar y guardar la dirección visual del universo | Cumplido |
+| Crear personajes, localizaciones y objetos a mano | Cumplido |
+| Importar varias referencias por recurso | Cumplido |
+| Diferenciar maestra, referencias y versiones | Cumplido |
+| Clasificar referencias | Cumplido |
+| Aprobar y bloquear una identidad | Cumplido |
+| Conservar la maestra al añadir referencias | Cumplido |
+| Recuperar una versión anterior | Cumplido, con confirmación si la maestra está aprobada |
+| No eliminar un recurso con dependencias sin resolverlas | Cumplido |
+| Conservar los pins de los capítulos | Cumplido |
+| Conservar los recursos tras normalizar dos veces | Cumplido |
+| Compatibilidad con Image Creation | Cumplido en el modelo: `libraryTarget` escribe en la ficha y el regreso guarda serie, recurso y versión |
+| `media_list` sigue igual en esta fase | Cumplido |
+| Importar archivos sin llamadas generativas | Cumplido |
+| El modo individual sigue funcionando | Cumplido |
+| Regresión de las fases 1 y 2 | Cumplido |
+| Ver la biblioteca y las fichas en el navegador | Cumplido en una vista de la biblioteca con fixtures |
+| Editar la serie y volver a individual sin perder el trabajo | Cumplido cuando la vuelta sigue permitida |
+| Arrastrar el nodo al lienzo autenticado y comprobar que permanece visible | Pendiente. Sigue en el plan de pruebas. No se da por hecho |
+
+### Límites de esta fase
+
+No hay extracción desde PDF, análisis de guion, CRUD de capítulos, storyboard episódico, animatic, vídeo nuevo ni síntesis de voz. Las zonas de una localización son nombres, no un motor espacial. El look se guarda y entra en el prompt de una ficha; entra en los planos en la fase 7.
+
+La comprobación del nodo sobre el lienzo autenticado sigue pendiente.
+
+### Propuesta de Fase 4
+
+Los capítulos pasan a ser el contenedor del pipeline que ya existe. Analizar escribe escenas solo en el capítulo activo. Storyboard, aprobación y vídeo operan sobre `chapter.scenes`. Hay tres aprobaciones independientes: planificación, fotogramas y vídeo. Regenerar el plano 4 no modifica los demás planos ni las fichas del universo. En individual, analizar sigue reemplazando las escenas de la raíz. No hay una API de análisis nueva. No empieza sin autorización.

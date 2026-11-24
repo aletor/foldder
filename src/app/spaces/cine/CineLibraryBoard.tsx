@@ -1,0 +1,597 @@
+"use client";
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import type { CineNodeData } from "../cine-types";
+import {
+  CHARACTER_REFERENCE_VIEWS,
+  LOCATION_REFERENCE_VIEWS,
+  LOOK_KIND_LABELS,
+  addLibraryVariant,
+  addLocationZone,
+  approveLibraryEntity,
+  classifyLibraryReference,
+  createLibraryEntity,
+  deleteLibraryEntity,
+  duplicateLibraryEntity,
+  importLibraryImages,
+  libraryMaster,
+  lockLibraryEntity,
+  restoreLibraryVersion,
+  setLibraryMaster,
+  updateLibraryEntity,
+  type LibraryGenerateRequest,
+  type LibraryKind,
+  type LibraryVisualKind,
+} from "../cine-library";
+import { PillButton, PrimaryButton, TextArea, TextInput } from "./CineStudioChrome";
+
+const STATUS_LABEL: Record<string, string> = {
+  draft: "Borrador",
+  generated: "Generada",
+  approved: "Aprobada",
+  locked: "Bloqueada",
+};
+
+const SECTION_KIND: Record<string, LibraryKind> = {
+  characters: "character",
+  locations: "location",
+  props: "prop",
+  voices: "voice",
+  references: "look",
+};
+
+const EMPTY_LABEL: Record<string, string> = {
+  characters: "Sin personajes",
+  locations: "Sin localizaciones",
+  props: "Sin atrezo",
+  voices: "Sin voces",
+  references: "Sin referencias",
+};
+
+function displayable(src?: string): string | undefined {
+  if (!src) return undefined;
+  return /^(https?:|data:|blob:|\/)/.test(src) ? src : undefined;
+}
+
+async function readFiles(files: FileList | File[], accept: "image" | "audio"): Promise<Array<{ assetId: string; name: string }>> {
+  const list = [...files].filter((file) => file.type.startsWith(accept === "audio" ? "audio/" : "image/"));
+  return Promise.all(list.map((file) => new Promise<{ assetId: string; name: string }>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ assetId: String(reader.result || ""), name: file.name });
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  })));
+}
+
+function Still({ src, label }: { src?: string; label: string }) {
+  const image = displayable(src);
+  return (
+    <div className="flex aspect-[3/4] items-center justify-center overflow-hidden bg-white/[0.05]">
+      {image ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={image} alt="" className="h-full w-full object-cover" draggable={false} />
+      ) : (
+        <span className="text-[12px] font-black uppercase tracking-[0.14em] text-white/30">{label.slice(0, 2)}</span>
+      )}
+    </div>
+  );
+}
+
+export function CineLibraryBoard({
+  data,
+  section,
+  focusId,
+  onChange,
+  onGenerate,
+}: {
+  data: CineNodeData;
+  section: "characters" | "locations" | "props" | "voices" | "references";
+  focusId?: string | null;
+  onChange: (next: CineNodeData) => void;
+  onGenerate?: (request: LibraryGenerateRequest) => void;
+}) {
+  const kind = SECTION_KIND[section];
+  const visualKind = kind === "voice" ? null : kind;
+  const [query, setQuery] = useState("");
+  const [openId, setOpenId] = useState<string | null>(focusId ?? null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{ title: string; accept: string; run: () => void } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const importTarget = useRef<string | null>(null);
+
+  useEffect(() => {
+    setOpenId(focusId ?? null);
+  }, [focusId, section]);
+
+  const items = useMemo(() => {
+    const universe = data.universe;
+    const source = section === "characters"
+      ? universe?.characters ?? []
+      : section === "locations"
+        ? universe?.locations ?? []
+        : section === "props"
+          ? universe?.props ?? []
+          : section === "voices"
+            ? universe?.voices ?? []
+            : universe?.lookRefs ?? [];
+    const needle = query.trim().toLowerCase();
+    return source.filter((item) => !needle || item.name.toLowerCase().includes(needle));
+  }, [data.universe, query, section]);
+
+  const selected = (section === "characters" ? data.universe?.characters : section === "locations" ? data.universe?.locations : section === "props" ? data.universe?.props : section === "voices" ? data.universe?.voices : data.universe?.lookRefs)?.find((item) => item.id === openId);
+
+  const create = () => {
+    const created = createLibraryEntity(data, kind);
+    onChange(created.data);
+    setOpenId(created.id);
+  };
+
+  const onFiles = (files: FileList | null, id: string | null) => {
+    if (!files?.length || kind === "voice" || !visualKind) return;
+    void readFiles(files, "image").then((images) => {
+      if (!images.length) return;
+      if (id) onChange(importLibraryImages(data, visualKind, id, images));
+      else {
+        const created = createLibraryEntity(data, visualKind, images[0]?.name?.replace(/\.[^.]+$/, ""));
+        onChange(importLibraryImages(created.data, visualKind, created.id, images));
+        setOpenId(created.id);
+      }
+    });
+  };
+
+  return (
+    <div
+      data-cine-library={section}
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => {
+        event.preventDefault();
+        onFiles(event.dataTransfer.files, openId);
+      }}
+    >
+      <div className="mb-4 flex items-center gap-4">
+        <input
+          aria-label="Buscar"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Buscar"
+          className="w-48 border-0 border-b border-white/15 bg-transparent py-1 text-sm text-white outline-none placeholder:text-white/30"
+        />
+        <button type="button" className="text-[10px] font-black uppercase tracking-[0.1em] text-white/70 hover:text-white" onClick={create}>Nueva ficha</button>
+        {visualKind ? (
+          <button type="button" className="text-[10px] font-black uppercase tracking-[0.1em] text-white/70 hover:text-white" onClick={() => { importTarget.current = null; fileRef.current?.click(); }}>
+            Importar
+          </button>
+        ) : null}
+        <input
+          ref={fileRef}
+          type="file"
+          accept={kind === "voice" ? "audio/*" : "image/*"}
+          multiple
+          className="hidden"
+          aria-label="Importar archivos"
+          onChange={(event) => {
+            onFiles(event.target.files, importTarget.current);
+            event.target.value = "";
+          }}
+        />
+      </div>
+
+      {selected && visualKind ? (
+        <LibrarySheet
+          data={data}
+          kind={visualKind}
+          card={selected as Visualish}
+          notice={notice}
+          onBack={() => setOpenId(null)}
+          onChange={onChange}
+          onGenerate={onGenerate}
+          onNotice={setNotice}
+          onConfirm={setConfirm}
+          onImport={() => {
+            importTarget.current = selected.id;
+            fileRef.current?.click();
+          }}
+        />
+      ) : selected && kind === "voice" ? (
+        <VoiceSheet
+          data={data}
+          voiceId={selected.id}
+          onBack={() => setOpenId(null)}
+          onChange={onChange}
+          onNotice={setNotice}
+        />
+      ) : items.length ? (
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-4">
+          {items.map((item) => {
+            const master = "references" in item || "approvedImageAssetId" in item ? libraryMaster(item as Visualish) : {};
+            const status = "libraryStatus" in item ? item.libraryStatus : undefined;
+            return (
+              <button key={item.id} type="button" data-cine-library-card={item.id} className="text-left" onClick={() => setOpenId(item.id)}>
+                <Still src={master.assetId || ("sampleAssetId" in item ? item.sampleAssetId : undefined)} label={item.name} />
+                <div className="mt-1 flex items-baseline justify-between gap-2">
+                  <span className="truncate text-[12px] font-semibold text-white">{item.name}</span>
+                  <span className="shrink-0 text-[8px] font-black uppercase tracking-[0.08em] text-white/35">{status ? STATUS_LABEL[status] : ""}</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="py-16 text-center text-[11px] font-black uppercase tracking-[0.14em] text-white/35">{EMPTY_LABEL[section]}</p>
+      )}
+
+      {section === "references" && data.universe?.reusableReferences.length ? (
+        <div className="mt-8">
+          <div className="mb-3 text-[9px] font-black uppercase tracking-[0.12em] text-white/35">Fotogramas</div>
+          <div className="flex gap-3 overflow-x-auto">
+            {data.universe.reusableReferences.map((reference) => (
+              <figure key={reference.id} className="w-28 shrink-0">
+                <Still src={reference.assetId} label={reference.note || "Ref"} />
+                <figcaption className="mt-1 truncate text-[10px] uppercase tracking-[0.06em] text-white/45">{reference.note || "Referencia"}</figcaption>
+              </figure>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {notice ? <p className="mt-4 text-[11px] text-amber-200/80">{notice}</p> : null}
+      {confirm ? (
+        <div className="fixed inset-0 z-[100110] flex items-center justify-center bg-black/70 px-6" role="alertdialog">
+          <div className="w-full max-w-md">
+            <p className="text-sm leading-relaxed text-white">{confirm.title}</p>
+            <div className="mt-6 flex gap-3">
+              <PillButton type="button" onClick={() => setConfirm(null)}>Cancelar</PillButton>
+              <PrimaryButton type="button" onClick={() => { confirm.run(); setConfirm(null); }}> {confirm.accept}</PrimaryButton>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+type Visualish = {
+  id: string;
+  name: string;
+  description?: string;
+  visualPrompt?: string;
+  libraryStatus?: string;
+  isLocked?: boolean;
+  aliases?: string[];
+  references?: Array<{ id: string; assetId?: string; s3Key?: string; role: string; classification?: string; note?: string }>;
+  versions?: Array<{ id: string; assetId?: string; s3Key?: string; source: string; note?: string }>;
+  approvedImageAssetId?: string;
+  approvedImageS3Key?: string;
+  referenceImageAssetId?: string;
+  referenceImageS3Key?: string;
+  role?: string;
+  wardrobe?: string;
+  personality?: string;
+  appearance?: string;
+  lockedTraits?: string[];
+  emotionalRange?: string[];
+  variants?: Array<{ id: string; name: string; wardrobe?: string }>;
+  type?: string;
+  lighting?: string;
+  spatialNotes?: string;
+  zones?: Array<{ id: string; name: string }>;
+  material?: string;
+  color?: string;
+  relativeScale?: string;
+  characterId?: string;
+  locationId?: string;
+  kind?: string;
+};
+
+function LibrarySheet({
+  data,
+  kind,
+  card,
+  onBack,
+  onChange,
+  onGenerate,
+  onNotice,
+  onConfirm,
+  onImport,
+}: {
+  data: CineNodeData;
+  kind: LibraryVisualKind;
+  card: Visualish;
+  notice: string | null;
+  onBack: () => void;
+  onChange: (next: CineNodeData) => void;
+  onGenerate?: (request: LibraryGenerateRequest) => void;
+  onNotice: (message: string | null) => void;
+  onConfirm: (confirm: { title: string; accept: string; run: () => void } | null) => void;
+  onImport: () => void;
+}) {
+  const master = libraryMaster(card);
+  const locked = Boolean(card.isLocked || card.libraryStatus === "locked");
+  const views = kind === "location" ? LOCATION_REFERENCE_VIEWS : CHARACTER_REFERENCE_VIEWS;
+  const [showSheet, setShowSheet] = useState(false);
+  const extras = (card.references ?? []).filter((reference) => reference.role !== "master");
+  const patch = (values: Record<string, unknown>) => onChange(updateLibraryEntity(data, kind, card.id, values));
+  const fail = (reason: string, dependents?: string[]) => {
+    if (reason === "locked") onNotice("La identidad está bloqueada. Desbloquéala para cambiar la maestra.");
+    else if (reason === "dependencies") onNotice(dependents?.length ? `En uso: ${dependents.join(" · ")}` : "En uso.");
+    else onNotice(null);
+  };
+
+  return (
+    <div data-cine-library-sheet={card.id}>
+      <button type="button" className="mb-4 text-[10px] font-black uppercase tracking-[0.1em] text-white/45 hover:text-white" onClick={onBack}>Biblioteca</button>
+      <div className="grid gap-6 md:grid-cols-[minmax(0,280px)_1fr]">
+        <div>
+          <Still src={master.assetId} label={card.name} />
+          <div className="mt-2 text-[10px] font-black uppercase tracking-[0.1em] text-white/40">{STATUS_LABEL[card.libraryStatus || "draft"]}</div>
+        </div>
+        <div className="min-w-0">
+          <TextInput
+            aria-label="Nombre"
+            defaultValue={card.name}
+            key={`${card.id}-name`}
+            onBlur={(event) => patch({ name: event.target.value.trim() || card.name })}
+            className="text-lg font-semibold"
+          />
+          <div className="mt-4 flex flex-wrap gap-4 text-[10px] font-black uppercase tracking-[0.1em] text-white/60">
+            <button type="button" onClick={() => onChange(approveLibraryEntity(data, kind, card.id))}>Aprobar</button>
+            <button type="button" onClick={() => onChange(lockLibraryEntity(data, kind, card.id, !locked))}>{locked ? "Desbloquear" : "Bloquear"}</button>
+            <button type="button" onClick={onImport}>Importar</button>
+            <button type="button" onClick={() => onChange(duplicateLibraryEntity(data, kind, card.id))}>Duplicar</button>
+            {onGenerate && !locked ? (
+              <button type="button" onClick={() => onGenerate({ kind, id: card.id, intent: "version" })}>Generar</button>
+            ) : null}
+            {onGenerate && master.assetId ? (
+              <button type="button" onClick={() => onGenerate({ kind, id: card.id, intent: "complement", classification: kind === "location" ? "side" : "profile" })}>Generar vista</button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => onConfirm({
+                title: "Eliminar esta ficha.",
+                accept: "Eliminar",
+                run: () => {
+                  const result = deleteLibraryEntity(data, kind, card.id);
+                  if (!result.ok) fail(result.reason, result.dependents);
+                  else {
+                    onNotice(null);
+                    onChange(result.data);
+                    onBack();
+                  }
+                },
+              })}
+            >
+              Eliminar
+            </button>
+          </div>
+          {extras.length ? (
+            <div className="mt-6 flex gap-3 overflow-x-auto">
+              {extras.map((reference) => (
+                <figure key={reference.id} className="w-24 shrink-0">
+                  <button
+                    type="button"
+                    className="block w-full"
+                    onClick={() => {
+                      const image = { assetId: reference.assetId || "", s3Key: reference.s3Key };
+                      const result = setLibraryMaster(data, kind, card.id, image, false);
+                      if (!result.ok && result.reason === "confirm-master") {
+                        onConfirm({
+                          title: "Sustituir la imagen maestra aprobada.",
+                          accept: "Sustituir",
+                          run: () => {
+                            const confirmed = setLibraryMaster(data, kind, card.id, image, true);
+                            if (confirmed.ok) onChange(confirmed.data);
+                            else fail(confirmed.reason);
+                          },
+                        });
+                        return;
+                      }
+                      if (!result.ok) fail(result.reason);
+                      else onChange(result.data);
+                    }}
+                  >
+                    <Still src={reference.assetId} label={reference.classification || "Ref"} />
+                  </button>
+                  <select
+                    aria-label="Clasificación"
+                    className="mt-1 w-full bg-transparent text-[9px] uppercase tracking-[0.06em] text-white/55 outline-none"
+                    value={reference.classification || "other"}
+                    onChange={(event) => onChange(classifyLibraryReference(data, kind, card.id, reference.id, event.target.value))}
+                  >
+                    {views.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </select>
+                </figure>
+              ))}
+            </div>
+          ) : null}
+          {card.versions?.length ? (
+            <div className="mt-6">
+              <div className="mb-2 text-[9px] font-black uppercase tracking-[0.12em] text-white/35">Versiones</div>
+              <div className="flex gap-3 overflow-x-auto">
+                {card.versions.map((version) => (
+                  <button
+                    key={version.id}
+                    type="button"
+                    className="w-20 shrink-0 text-left"
+                    onClick={() => {
+                      const result = restoreLibraryVersion(data, kind, card.id, version.id, false);
+                      if (!result.ok && result.reason === "confirm-master") {
+                        onConfirm({
+                          title: "Recuperar esta versión como imagen maestra.",
+                          accept: "Recuperar",
+                          run: () => {
+                            const confirmed = restoreLibraryVersion(data, kind, card.id, version.id, true);
+                            if (confirmed.ok) onChange(confirmed.data);
+                            else fail(confirmed.reason);
+                          },
+                        });
+                        return;
+                      }
+                      if (!result.ok) fail(result.reason);
+                      else onChange(result.data);
+                    }}
+                  >
+                    <Still src={version.assetId} label={version.source} />
+                    <span className="mt-1 block truncate text-[9px] uppercase tracking-[0.06em] text-white/40">{version.note || version.source}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          <div className="mt-6 border-t border-white/10 pt-4">
+            <button type="button" className="text-[10px] font-black uppercase tracking-[0.1em] text-white/45" onClick={() => setShowSheet((open) => !open)}>
+              {showSheet ? "Ocultar ficha" : "Ficha"}
+            </button>
+            {showSheet ? <div className="mt-4 grid gap-4">
+              <TextInput aria-label="Alias" placeholder="Alias" defaultValue={(card.aliases ?? []).join(", ")} key={`${card.id}-alias`} onBlur={(event) => patch({ aliases: event.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} />
+              {kind === "character" ? (
+                <>
+                  <select
+                    aria-label="Rol"
+                    className="bg-transparent py-2 text-sm text-white outline-none"
+                    value={card.role || "secondary"}
+                    onChange={(event) => patch({ role: event.target.value })}
+                  >
+                    <option value="protagonist">Protagonista</option>
+                    <option value="secondary">Secundario</option>
+                    <option value="extra">Extra</option>
+                  </select>
+                  <TextArea aria-label="Descripción" placeholder="Descripción" defaultValue={card.description || ""} key={`${card.id}-description`} onBlur={(event) => patch({ description: event.target.value })} />
+                  <TextInput aria-label="Personalidad" placeholder="Personalidad" defaultValue={card.personality || ""} key={`${card.id}-personality`} onBlur={(event) => patch({ personality: event.target.value })} />
+                  <TextInput aria-label="Apariencia" placeholder="Apariencia" defaultValue={card.appearance || ""} key={`${card.id}-appearance`} onBlur={(event) => patch({ appearance: event.target.value })} />
+                  <TextInput aria-label="Vestuario" placeholder="Vestuario" defaultValue={card.wardrobe || ""} key={`${card.id}-wardrobe`} onBlur={(event) => patch({ wardrobe: event.target.value })} />
+                  <TextInput aria-label="Rasgos" placeholder="Rasgos permanentes" defaultValue={(card.lockedTraits ?? []).join(", ")} key={`${card.id}-traits`} onBlur={(event) => patch({ lockedTraits: event.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} />
+                  <TextInput aria-label="Gestualidad" placeholder="Gestualidad" defaultValue={(card.emotionalRange ?? []).join(", ")} key={`${card.id}-gesture`} onBlur={(event) => patch({ emotionalRange: event.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} />
+                  <div className="flex flex-wrap gap-2 text-[11px] text-white/60">
+                    {(card.variants ?? []).map((variant) => <span key={variant.id}>{variant.name}</span>)}
+                    <button type="button" className="uppercase tracking-[0.08em] text-white/45" onClick={() => onChange(addLibraryVariant(data, card.id, "Variante"))}>Añadir variante</button>
+                  </div>
+                </>
+              ) : null}
+              {kind === "location" ? (
+                <>
+                  <select
+                    aria-label="Tipo de espacio"
+                    className="bg-transparent py-2 text-sm text-white outline-none"
+                    value={card.type || "interior"}
+                    onChange={(event) => patch({ type: event.target.value })}
+                  >
+                    <option value="interior">Interior</option>
+                    <option value="exterior">Exterior</option>
+                    <option value="natural">Natural</option>
+                    <option value="urban">Urbano</option>
+                    <option value="studio">Estudio</option>
+                    <option value="abstract">Abstracto</option>
+                    <option value="other">Otro</option>
+                  </select>
+                  <TextArea aria-label="Descripción" placeholder="Descripción" defaultValue={card.description || ""} key={`${card.id}-description`} onBlur={(event) => patch({ description: event.target.value })} />
+                  <TextInput aria-label="Distribución" placeholder="Distribución" defaultValue={card.spatialNotes || ""} key={`${card.id}-space`} onBlur={(event) => patch({ spatialNotes: event.target.value })} />
+                  <TextInput aria-label="Iluminación" placeholder="Iluminación" defaultValue={card.lighting || ""} key={`${card.id}-light`} onBlur={(event) => patch({ lighting: event.target.value })} />
+                  <div className="flex flex-wrap gap-2 text-[11px] text-white/60">
+                    {(card.zones ?? []).map((zone) => <span key={zone.id}>{zone.name}</span>)}
+                    <button type="button" className="uppercase tracking-[0.08em] text-white/45" onClick={() => onChange(addLocationZone(data, card.id, "Zona"))}>Añadir zona</button>
+                  </div>
+                </>
+              ) : null}
+              {kind === "prop" ? (
+                <>
+                  <TextArea aria-label="Descripción" placeholder="Descripción" defaultValue={card.description || ""} key={`${card.id}-description`} onBlur={(event) => patch({ description: event.target.value })} />
+                  <TextInput aria-label="Material" placeholder="Material" defaultValue={card.material || ""} key={`${card.id}-material`} onBlur={(event) => patch({ material: event.target.value })} />
+                  <TextInput aria-label="Color" placeholder="Color" defaultValue={card.color || ""} key={`${card.id}-color`} onBlur={(event) => patch({ color: event.target.value })} />
+                  <TextInput aria-label="Escala" placeholder="Escala" defaultValue={card.relativeScale || ""} key={`${card.id}-scale`} onBlur={(event) => patch({ relativeScale: event.target.value })} />
+                  <select aria-label="Personaje asociado" className="bg-transparent py-2 text-sm text-white outline-none" value={card.characterId || ""} onChange={(event) => patch({ characterId: event.target.value || undefined })}>
+                    <option value="">Sin personaje</option>
+                    {data.universe?.characters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}
+                  </select>
+                  <select aria-label="Localización asociada" className="bg-transparent py-2 text-sm text-white outline-none" value={card.locationId || ""} onChange={(event) => patch({ locationId: event.target.value || undefined })}>
+                    <option value="">Sin localización</option>
+                    {data.universe?.locations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
+                  </select>
+                </>
+              ) : null}
+              {kind === "look" ? (
+                <select
+                  aria-label="Tipo de referencia"
+                  className="bg-transparent py-2 text-sm text-white outline-none"
+                  value={card.kind || "style"}
+                  onChange={(event) => patch({ kind: event.target.value })}
+                >
+                  {Object.entries(LOOK_KIND_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              ) : null}
+            </div> : null}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function VoiceSheet({
+  data,
+  voiceId,
+  onBack,
+  onChange,
+  onNotice,
+}: {
+  data: CineNodeData;
+  voiceId: string;
+  onBack: () => void;
+  onChange: (next: CineNodeData) => void;
+  onNotice: (message: string | null) => void;
+}) {
+  const voice = data.universe?.voices.find((item) => item.id === voiceId);
+  const fileRef = useRef<HTMLInputElement>(null);
+  if (!voice) return null;
+  const patch = (values: Record<string, unknown>) => onChange(updateLibraryEntity(data, "voice", voice.id, values));
+  return (
+    <div data-cine-library-sheet={voice.id}>
+      <button type="button" className="mb-4 text-[10px] font-black uppercase tracking-[0.1em] text-white/45" onClick={onBack}>Biblioteca</button>
+      <TextInput aria-label="Nombre de la voz" defaultValue={voice.name} key={`${voice.id}-name`} onBlur={(event) => patch({ name: event.target.value })} />
+      <TextInput aria-label="Idioma" defaultValue={voice.language || ""} key={`${voice.id}-language`} className="mt-3" onBlur={(event) => patch({ language: event.target.value })} />
+      <TextArea aria-label="Descripción de la voz" defaultValue={voice.description || ""} key={`${voice.id}-description`} className="mt-3" onBlur={(event) => patch({ description: event.target.value })} />
+      <select
+        aria-label="Personaje asociado"
+        className="mt-3 bg-transparent py-2 text-sm text-white outline-none"
+        value={voice.characterId || ""}
+        onChange={(event) => patch({ characterId: event.target.value || undefined })}
+      >
+        <option value="">Sin personaje</option>
+        {(data.universe?.characters ?? []).map((character) => (
+          <option key={character.id} value={character.id}>{character.name}</option>
+        ))}
+      </select>
+      <div className="mt-4 flex items-center gap-4">
+        <button type="button" className="text-[10px] font-black uppercase tracking-[0.1em] text-white/60" onClick={() => fileRef.current?.click()}>Importar muestra</button>
+        <button
+          type="button"
+          className="text-[10px] font-black uppercase tracking-[0.1em] text-white/40"
+          onClick={() => {
+            const result = deleteLibraryEntity(data, "voice", voice.id);
+            if (!result.ok) onNotice(result.dependents?.join(" · ") || "En uso.");
+            else {
+              onChange(result.data);
+              onBack();
+            }
+          }}
+        >
+          Eliminar
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="audio/*"
+          className="hidden"
+          aria-label="Muestra de audio"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            void readFiles(event.target.files!, "audio").then((clips) => {
+              if (clips[0]) patch({ sampleAssetId: clips[0].assetId });
+            });
+          }}
+        />
+      </div>
+      {voice.sampleAssetId ? <audio className="mt-4 w-full" controls src={voice.sampleAssetId} /> : null}
+    </div>
+  );
+}

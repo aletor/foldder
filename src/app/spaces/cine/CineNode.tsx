@@ -214,7 +214,7 @@ const CINE_NODE_HANDLES: StudioCanvasNodeHandleSpec[] = [
 export const CineNode = memo(function CineNode({ id, data, selected }: NodeProps) {
   useFoldderRenderMetric("CineNode", id);
   const nodeData = normalizeCineData(data);
-  const { setNodes, setEdges, getNodes, getEdges, fitView } = useReactFlow();
+  const { setNodes, getNodes, fitView } = useReactFlow();
   const updateNodeInternals = useUpdateNodeInternals();
   const frameRef = useRef<HTMLDivElement | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
@@ -233,17 +233,12 @@ export const CineNode = memo(function CineNode({ id, data, selected }: NodeProps
   const [studioReturn, setStudioReturn] = useState<{
     tab?: "direction" | "script" | "cast" | "backgrounds" | "storyboard" | "output";
     sceneId?: string;
+    libraryFocus?: { section: "characters" | "locations" | "props" | "references"; id: string } | null;
   } | null>(null);
   const { isStudioOpen, openStudio, closeStudio } = useStudioNodeController({
     nodeId: id,
     nodeType: "cine",
   });
-  const choicePromptedRef = useRef(false);
-  useEffect(() => {
-    if (nodeData.productionChoice !== "pending" || choicePromptedRef.current) return;
-    choicePromptedRef.current = true;
-    openStudio();
-  }, [nodeData.productionChoice, openStudio]);
 
   const sourceScriptText = cineInputSnapshot.sourceScriptText;
   const brandPack = useCineBrandKitRuntime(id);
@@ -280,20 +275,9 @@ export const CineNode = memo(function CineNode({ id, data, selected }: NodeProps
   );
 
   const cancelProductionChoice = useCallback(() => {
+    // Cierra el selector y deja el nodo en el lienzo, como el resto de studios.
     closeStudio();
-    if (nodeData.productionChoice !== "pending") return;
-    const hasWork =
-      nodeData.scenes.length > 0 ||
-      nodeData.characters.length > 0 ||
-      nodeData.backgrounds.length > 0 ||
-      Boolean(nodeData.manualScript?.trim()) ||
-      Boolean(nodeData.sourceScript?.text?.trim()) ||
-      Boolean(nodeData.continuity?.characterSheet || nodeData.continuity?.locationSheet);
-    const linked = getEdges().some((edge) => edge.source === id || edge.target === id);
-    if (hasWork || linked) return;
-    setNodes((nds) => nds.filter((node) => node.id !== id));
-    setEdges((eds) => eds.filter((edge) => edge.source !== id && edge.target !== id));
-  }, [closeStudio, getEdges, id, nodeData, setEdges, setNodes]);
+  }, [closeStudio]);
 
   const getOrCreateCineImageStudioNode = useCallback((): string | null => {
     const nodesNow = getNodes() as Array<{ id: string; type?: string; position: { x: number; y: number }; data?: Record<string, unknown> }>;
@@ -384,7 +368,23 @@ export const CineNode = memo(function CineNode({ id, data, selected }: NodeProps
           ),
         );
       }
-      setStudioReturn({ tab: mapReturnTab(detail.returnTab), sceneId: detail.returnSceneId });
+      const libraryKind = detail.session?.libraryTarget?.kind;
+      const librarySection = libraryKind === "character"
+        ? "characters"
+        : libraryKind === "location"
+          ? "locations"
+          : libraryKind === "prop"
+            ? "props"
+            : libraryKind === "look"
+              ? "references"
+              : null;
+      setStudioReturn({
+        tab: mapReturnTab(detail.returnTab),
+        sceneId: detail.returnSceneId,
+        libraryFocus: librarySection && detail.session?.libraryTarget
+          ? { section: librarySection, id: detail.session.libraryTarget.id }
+          : null,
+      });
       openStudio();
     };
     window.addEventListener("foldder-open-cine-studio", onOpenCine as EventListener);
@@ -692,6 +692,7 @@ export const CineNode = memo(function CineNode({ id, data, selected }: NodeProps
           sourceScriptNodeId={cineInputSnapshot.sourceScriptNodeId}
           initialTab={studioReturn?.tab}
           initialSceneId={studioReturn?.sceneId}
+          libraryFocus={studioReturn?.libraryFocus}
           onOpenImageStudio={openImageStudioFromCine}
         />
       ) : null}

@@ -3,28 +3,18 @@
 import React, { useEffect, useState } from "react";
 import { FoldderStudioHeader } from "../FoldderStudioHeader";
 import {
-  CINE_COLOR_GRADING_LABELS,
-  CINE_LIGHTING_STYLE_LABELS,
-  CINE_MODE_LABELS,
   CINE_STATUS_LABELS,
-  CINE_VISUAL_STYLE_LABELS,
   readActiveCineChapter,
-  type CineBackground,
   type CineChapter,
-  type CineCharacter,
   type CineNodeData,
   type CineScene,
 } from "../cine-types";
-import {
-  getEffectiveCineBackgroundAsset,
-  getEffectiveCineBackgroundS3Key,
-  getEffectiveCineCharacterAsset,
-  getEffectiveCineCharacterS3Key,
-  getEffectiveCineFrameAsset,
-  getEffectiveCineFrameS3Key,
-} from "../cine-engine";
+import { getEffectiveCineFrameAsset, getEffectiveCineFrameS3Key } from "../cine-engine";
+import { saveFrameAsReusableReference, type LibraryGenerateRequest } from "../cine-library";
 import { canRevertCineSeries, renameActiveCineChapter, renameCineSeries, revertCineSeriesToIndividual, selectCineChapter } from "../cine-series-setup";
-import { DirectionHeaderBar, DirectionStat, DirectionStatRow, PillButton, PrimaryButton, cx } from "./CineStudioChrome";
+import { CineLibraryBoard } from "./CineLibraryBoard";
+import { CineUniverseDirection } from "./CineUniverseDirection";
+import { PillButton, PrimaryButton, cx } from "./CineStudioChrome";
 
 type SeriesZone = "universe" | "chapters";
 type UniverseSection = "direction" | "characters" | "locations" | "props" | "voices" | "references";
@@ -109,73 +99,75 @@ function EmptyLine({ children }: { children: React.ReactNode }) {
   return <p className="py-16 text-center text-[11px] font-black uppercase tracking-[0.14em] text-white/35">{children}</p>;
 }
 
-function Filmstrip({ scenes }: { scenes: CineScene[] }) {
+function Filmstrip({
+  scenes,
+  onSave,
+}: {
+  scenes: CineScene[];
+  onSave: (frame: { assetId: string; s3Key?: string; sceneId: string; frameId: string; note: string }) => void;
+}) {
   if (!scenes.length) return <EmptyLine>Sin planos</EmptyLine>;
   return (
     <div className="flex gap-3 overflow-x-auto pb-2">
       {scenes.map((scene) => {
         const frame = scene.frames.single || scene.frames.start || scene.frames.end;
+        const assetId = getEffectiveCineFrameAsset(frame);
         return (
-          <Still
-            key={scene.id}
-            src={getEffectiveCineFrameAsset(frame)}
-            s3Key={getEffectiveCineFrameS3Key(frame)}
-            label={`${scene.order} · ${scene.shot.durationSeconds}s`}
-          />
+          <div key={scene.id} className="w-28 shrink-0">
+            <Still
+              src={assetId}
+              s3Key={getEffectiveCineFrameS3Key(frame)}
+              label={`${scene.order} · ${scene.shot.durationSeconds}s`}
+            />
+            {assetId && frame ? (
+              <button
+                type="button"
+                className="mt-1 text-[9px] font-black uppercase tracking-[0.08em] text-white/45 hover:text-white"
+                onClick={() => onSave({
+                  assetId,
+                  s3Key: getEffectiveCineFrameS3Key(frame),
+                  sceneId: scene.id,
+                  frameId: frame.id,
+                  note: scene.title || `Plano ${scene.order}`,
+                })}
+              >
+                Guardar referencia
+              </button>
+            ) : null}
+          </div>
         );
       })}
     </div>
   );
 }
 
-function PeopleStrip({ people }: { people: Array<{ id: string; name: string; src?: string; s3Key?: string }> }) {
-  if (!people.length) return null;
-  return (
-    <div className="flex flex-wrap gap-3">
-      {people.map((person) => (
-        <Still key={person.id} src={person.src} s3Key={person.s3Key} label={person.name || "Sin nombre"} />
-      ))}
-    </div>
-  );
-}
-
-function characterStill(character: CineCharacter) {
-  return {
-    id: character.id,
-    name: character.name,
-    src: getEffectiveCineCharacterAsset(character),
-    s3Key: getEffectiveCineCharacterS3Key(character),
-  };
-}
-
-function locationStill(location: CineBackground) {
-  return {
-    id: location.id,
-    name: location.name,
-    src: getEffectiveCineBackgroundAsset(location),
-    s3Key: getEffectiveCineBackgroundS3Key(location),
-  };
-}
-
 export function CineSeriesStudio({
   data,
   onChange,
   onClose,
+  onGenerate,
+  libraryFocus,
 }: {
   data: CineNodeData;
   onChange: (next: CineNodeData) => void;
   onClose: () => void;
+  onGenerate?: (request: LibraryGenerateRequest) => void;
+  libraryFocus?: { section: UniverseSection; id: string } | null;
 }) {
   const chapters = data.chapters ?? [];
   const active = readActiveCineChapter(data);
-  const universe = data.universe;
-  const direction = universe?.visualDirection ?? data.visualDirection;
-  const [zone, setZone] = useState<SeriesZone>(chapters.length > 0 ? "chapters" : "universe");
-  const [section, setSection] = useState<UniverseSection>("direction");
+  const [zone, setZone] = useState<SeriesZone>(libraryFocus ? "universe" : chapters.length > 0 ? "chapters" : "universe");
+  const [section, setSection] = useState<UniverseSection>(libraryFocus?.section ?? "direction");
   const [seriesTitle, setSeriesTitle] = useState(data.seriesTitle || "Serie");
   const [chapterTitle, setChapterTitle] = useState(active?.title || "");
   const [revertOpen, setRevertOpen] = useState(false);
   const reversible = canRevertCineSeries(data);
+
+  useEffect(() => {
+    if (!libraryFocus) return;
+    setZone("universe");
+    setSection(libraryFocus.section);
+  }, [libraryFocus]);
 
   useEffect(() => {
     setSeriesTitle(data.seriesTitle || "Serie");
@@ -197,8 +189,6 @@ export function CineSeriesStudio({
     if (next === data) setChapterTitle(active.title);
     else onChange(next);
   };
-
-  const referenceCount = (universe?.lookRefs.length ?? 0) + (universe?.reusableReferences.length ?? 0);
 
   return (
     <div
@@ -294,40 +284,15 @@ export function CineSeriesStudio({
             ))}
           </div>
           <main className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-6 py-6">
-            {section === "direction" ? (
-              <DirectionHeaderBar>
-                <DirectionStatRow>
-                  <DirectionStat label="Pieza" value={CINE_MODE_LABELS[direction.mode]} />
-                  <DirectionStat label="Formato" value={direction.aspectRatio} />
-                  <DirectionStat label="Estilo" value={CINE_VISUAL_STYLE_LABELS[direction.visualStyle]} />
-                  <DirectionStat label="Color" value={CINE_COLOR_GRADING_LABELS[direction.colorGrading]} />
-                  <DirectionStat label="Luz" value={CINE_LIGHTING_STYLE_LABELS[direction.lightingStyle]} />
-                </DirectionStatRow>
-              </DirectionHeaderBar>
-            ) : null}
-            {section === "characters" ? (
-              universe?.characters.length ? <PeopleStrip people={universe.characters.map(characterStill)} /> : <EmptyLine>Sin personajes</EmptyLine>
-            ) : null}
-            {section === "locations" ? (
-              universe?.locations.length ? <PeopleStrip people={universe.locations.map(locationStill)} /> : <EmptyLine>Sin localizaciones</EmptyLine>
-            ) : null}
-            {section === "props" ? (
-              universe?.props.length ? <PeopleStrip people={universe.props.map((prop) => ({ id: prop.id, name: prop.name }))} /> : <EmptyLine>Sin atrezo</EmptyLine>
-            ) : null}
-            {section === "voices" ? (
-              universe?.voices.length ? <PeopleStrip people={universe.voices.map((voice) => ({ id: voice.id, name: voice.name }))} /> : <EmptyLine>Sin voces</EmptyLine>
-            ) : null}
-            {section === "references" ? (
-              referenceCount ? (
-                <PeopleStrip
-                  people={[
-                    ...(universe?.lookRefs ?? []).map((look) => ({ id: look.id, name: look.name, src: look.references?.[0]?.assetId, s3Key: look.references?.[0]?.s3Key })),
-                    ...(universe?.reusableReferences ?? []).map((ref) => ({ id: ref.id, name: ref.note || "Referencia", src: ref.assetId, s3Key: ref.s3Key })),
-                  ]}
-                />
-              ) : (
-                <EmptyLine>Sin referencias</EmptyLine>
-              )
+            {section === "direction" ? <CineUniverseDirection data={data} onChange={onChange} /> : null}
+            {section !== "direction" ? (
+              <CineLibraryBoard
+                data={data}
+                section={section}
+                focusId={libraryFocus?.section === section ? libraryFocus.id : null}
+                onChange={onChange}
+                onGenerate={onGenerate}
+              />
             ) : null}
           </main>
         </div>
@@ -383,7 +348,10 @@ export function CineSeriesStudio({
                     </div>
                   </div>
                 </div>
-                <Filmstrip scenes={active.scenes} />
+                <Filmstrip
+                  scenes={active.scenes}
+                  onSave={(frame) => onChange(saveFrameAsReusableReference(data, { ...frame, chapterId: active.id }))}
+                />
               </div>
             ) : (
               <EmptyLine>Sin capítulos</EmptyLine>

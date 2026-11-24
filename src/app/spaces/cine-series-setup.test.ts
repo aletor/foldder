@@ -15,6 +15,7 @@ import {
 } from "./cine-series-setup";
 import { createEmptyCineNodeData, normalizeCineData, type CineNodeData } from "./cine-types";
 import type { MediaListOutput } from "./media-list-output";
+import { touchStudioNodeData } from "./studio-node/foldder-studio-touched";
 
 function withoutGeneratedAt(list: MediaListOutput) {
   const { generatedAt: _generatedAt, ...metadata } = list.metadata;
@@ -128,6 +129,23 @@ describe("cine series setup", () => {
     expect(reloaded.productionMode).toBe("series");
     expect(reloaded.chapters).toEqual([]);
     expect(reloaded.seriesTitle).toBe("Serie");
+  });
+
+  it("clears the pending choice when the studio merges the patch over the previous node data", () => {
+    const pending = {
+      ...normalizeCineData(defaultDataForCanvasDropNode("cine")),
+      productionChoice: "pending" as const,
+    };
+    const individualPatch = commitCineIndividualProduction(pending);
+    const individualMerged = normalizeCineData(touchStudioNodeData(pending as Record<string, unknown>, individualPatch as Record<string, unknown>));
+    expect(individualMerged.productionChoice).toBeUndefined();
+    expect(individualMerged.productionMode).toBe("single");
+
+    const seriesPatch = chooseCineSeriesProduction(pending);
+    const seriesMerged = normalizeCineData(touchStudioNodeData(pending as Record<string, unknown>, seriesPatch as Record<string, unknown>));
+    expect(seriesMerged.productionChoice).toBeUndefined();
+    expect(seriesMerged.productionMode).toBe("series");
+    expect(seriesMerged.chapters).toEqual([]);
   });
 
   it("converts an individual production once, keeps every reference, and leaves media_list intact", () => {

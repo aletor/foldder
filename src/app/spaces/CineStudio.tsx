@@ -104,6 +104,7 @@ import { StudioNodePortal } from "./studio-node/studio-node-architecture";
 import { CineProductionChoice } from "./cine/CineProductionChoice";
 import { CineSeriesStudio } from "./cine/CineSeriesStudio";
 import { chooseCineSeriesProduction, commitCineIndividualProduction, convertCineIndividualToSeries } from "./cine-series-setup";
+import { libraryMaster, libraryPromptScope, type LibraryGenerateRequest } from "./cine-library";
 import { geminiGenerateWithServerProgress } from "@/lib/gemini-generate-stream-client";
 import { stableKnowledgeFileUrlFromKey, tryExtractKnowledgeFilesKeyFromUrl } from "@/lib/s3-media-hydrate";
 import {
@@ -170,6 +171,7 @@ export type CineStudioProps = {
   sourceScriptNodeId?: string;
   initialTab?: CineStudioTab;
   initialSceneId?: string;
+  libraryFocus?: { section: "characters" | "locations" | "props" | "voices" | "references"; id: string } | null;
   onOpenImageStudio?: (session: Omit<CineImageStudioSession, "nanoNodeId">) => void;
   onCancelProductionChoice?: () => void;
 };
@@ -921,6 +923,7 @@ export function CineStudio({
   sourceScriptNodeId,
   initialTab,
   initialSceneId,
+  libraryFocus,
   onOpenImageStudio,
   onCancelProductionChoice,
 }: CineStudioProps) {
@@ -1721,6 +1724,80 @@ export function CineStudio({
     }
   };
 
+  const openLibraryImageStudio = useCallback((request: LibraryGenerateRequest) => {
+    if (!onOpenImageStudio || !safeData.universe) return;
+    const scoped = libraryPromptScope(safeData, request.kind, request.id);
+    const card = request.kind === "character"
+      ? safeData.universe.characters.find((item) => item.id === request.id)
+      : request.kind === "location"
+        ? safeData.universe.locations.find((item) => item.id === request.id)
+        : request.kind === "prop"
+          ? safeData.universe.props.find((item) => item.id === request.id)
+          : safeData.universe.lookRefs.find((item) => item.id === request.id);
+    if (!card) return;
+    const master = libraryMaster(card);
+    const complement = request.intent === "complement" && Boolean(master.assetId);
+    const viewNote = request.classification
+      ? `Additional view: ${request.classification}. Preserve the existing identity exactly. This is a complementary reference, not a replacement of the master.`
+      : "";
+    const prop = request.kind === "prop" ? safeData.universe.props.find((item) => item.id === request.id) : undefined;
+    const look = request.kind === "look" ? safeData.universe.lookRefs.find((item) => item.id === request.id) : undefined;
+    const basePrompt = request.kind === "character"
+      ? buildCineCharacterPrompt(scoped, request.id)
+      : request.kind === "location"
+        ? buildCineBackgroundPrompt(scoped, request.id)
+        : request.kind === "prop"
+          ? [
+              `Create a clean cinematic prop reference for ${prop?.name ?? card.name}.`,
+              "GLOBAL AUDIOVISUAL DIRECTION",
+              buildCineVisualDirectionPrompt(scoped.visualDirection),
+              prop?.description,
+              prop?.material,
+              prop?.color,
+              prop?.visualPrompt,
+            ].filter(Boolean).join("\n")
+          : [
+              `Create a visual reference for ${look?.name ?? card.name}.`,
+              "GLOBAL AUDIOVISUAL DIRECTION",
+              buildCineVisualDirectionPrompt(scoped.visualDirection),
+              look?.description,
+              look?.notes,
+            ].filter(Boolean).join("\n");
+    const refs = [
+      ...(master.assetId ? [master.assetId] : []),
+      ...(card.references ?? []).map((reference) => reference.assetId).filter((assetId): assetId is string => Boolean(assetId) && assetId !== master.assetId),
+    ].slice(0, 4);
+    onOpenImageStudio({
+      cineNodeId: nodeId,
+      kind: request.kind === "location" ? "background" : "character",
+      characterId: request.kind === "character" ? request.id : undefined,
+      backgroundId: request.kind === "location" ? request.id : undefined,
+      prompt: viewNote ? `${basePrompt}\n${viewNote}` : basePrompt,
+      negativePrompt: buildCineFrameNegativePrompt(),
+      sourceAssetId: complement ? master.assetId : undefined,
+      sourceS3Key: complement ? master.s3Key : undefined,
+      returnTab: "reparto",
+      libraryTarget: {
+        scope: "universe",
+        kind: request.kind,
+        id: request.id,
+        intent: request.intent,
+        classification: request.classification,
+      },
+      mode: complement ? "edit" : "generate",
+      metadata: {
+        generatedFrom: "cine-node",
+        cineAssetKind: request.kind === "location" ? "background" : "character",
+        cineNodeId: nodeId,
+        characterId: request.kind === "character" ? request.id : undefined,
+        backgroundId: request.kind === "location" ? request.id : undefined,
+        referenceAssetIds: refs,
+        referenceAssetS3Keys: master.s3Key ? [master.s3Key] : [],
+        createdAt: new Date().toISOString(),
+      },
+    });
+  }, [nodeId, onOpenImageStudio, safeData]);
+
   if (safeData.productionChoice === "pending") {
     return (
       <StudioNodePortal>
@@ -1736,7 +1813,13 @@ export function CineStudio({
   if (safeData.productionMode === "series") {
     return (
       <StudioNodePortal>
-        <CineSeriesStudio data={safeData} onChange={onChange} onClose={onClose} />
+        <CineSeriesStudio
+          data={safeData}
+          onChange={onChange}
+          onClose={onClose}
+          onGenerate={onOpenImageStudio ? openLibraryImageStudio : undefined}
+          libraryFocus={libraryFocus}
+        />
       </StudioNodePortal>
     );
   }

@@ -20,6 +20,7 @@ import {
 	  type CineVideoPlan,
 	  makeCineId,
 	} from "./cine-types";
+import { applyLibraryImageResult } from "./cine-library";
 import type { MediaListGroup, MediaListItem, MediaListOutput, MediaListOutputStatus } from "./media-list-output";
 
 const CINE_VISUAL_STYLE_PROMPTS: Record<CineVisualDirection["visualStyle"], string> = {
@@ -1799,6 +1800,9 @@ export function applyCineImageStudioResult(
 ): CineNodeData {
   const assetId = result.assetId;
   if (!assetId) return data;
+  if (session.libraryTarget?.scope === "universe") {
+    return applyLibraryImageResult(data, session.libraryTarget, { assetId, s3Key: result.s3Key, mode: result.mode });
+  }
   if (session.kind === "character" && session.characterId) {
     return {
       ...data,
@@ -1892,9 +1896,7 @@ export function applyCineImageStudioResult(
   if (session.kind === "character_sheet") {
     const now = new Date().toISOString();
     const previous = data.continuity?.characterSheet;
-    return {
-      ...data,
-      continuity: {
+    const continuity = {
         ...data.continuity,
         characterSheet: {
           id: previous?.id || makeCineId("cine_character_sheet"),
@@ -1902,7 +1904,7 @@ export function applyCineImageStudioResult(
           characterIds: previous?.characterIds ?? data.characters.map((item) => item.id),
           assetId: result.mode === "generate" ? assetId : previous?.assetId,
           assetS3Key: result.mode === "generate" ? result.s3Key : previous?.assetS3Key,
-          status: result.mode === "edit" ? "edited" : "ready",
+          status: result.mode === "edit" ? "edited" as const : "ready" as const,
           layout: previous?.layout || getCineCharacterSheetLayout(data),
           prompt: session.prompt || previous?.prompt || "",
           negativePrompt: session.negativePrompt || previous?.negativePrompt,
@@ -1911,15 +1913,17 @@ export function applyCineImageStudioResult(
           createdAt: previous?.createdAt || now,
           updatedAt: now,
         },
-      },
+      };
+    return {
+      ...data,
+      continuity,
+      ...(data.universe ? { universe: { ...data.universe, continuity } } : {}),
     };
   }
   if (session.kind === "location_sheet") {
     const now = new Date().toISOString();
     const previous = data.continuity?.locationSheet;
-    return {
-      ...data,
-      continuity: {
+    const continuity = {
         ...data.continuity,
         locationSheet: {
           id: previous?.id || makeCineId("cine_location_sheet"),
@@ -1927,7 +1931,7 @@ export function applyCineImageStudioResult(
           backgroundIds: previous?.backgroundIds ?? data.backgrounds.map((item) => item.id),
           assetId: result.mode === "generate" ? assetId : previous?.assetId,
           assetS3Key: result.mode === "generate" ? result.s3Key : previous?.assetS3Key,
-          status: result.mode === "edit" ? "edited" : "ready",
+          status: result.mode === "edit" ? "edited" as const : "ready" as const,
           layout: previous?.layout || (data.backgrounds.length <= 1 ? "single" : "grid"),
           prompt: session.prompt || previous?.prompt || "",
           negativePrompt: session.negativePrompt || previous?.negativePrompt,
@@ -1936,7 +1940,11 @@ export function applyCineImageStudioResult(
           createdAt: previous?.createdAt || now,
           updatedAt: now,
         },
-      },
+      };
+    return {
+      ...data,
+      continuity,
+      ...(data.universe ? { universe: { ...data.universe, continuity } } : {}),
     };
   }
   return data;
