@@ -13,8 +13,7 @@ import {
   type CineNodeData,
   type CineVisualStyle,
 } from "../cine-types";
-import { importDirectionReferences, updateUniverseVisualDirection } from "../cine-library";
-import { ChoiceGrid, DirectionChoiceCard, TextArea, TextInput } from "./CineStudioChrome";
+import { importDirectionReferences, libraryMaster, updateUniverseVisualDirection } from "../cine-library";
 
 const ASPECTS: CineAspectRatio[] = ["16:9", "9:16", "1:1", "4:5", "2.39:1"];
 
@@ -40,98 +39,69 @@ export function CineUniverseDirection({
   const set = (patch: Parameters<typeof updateUniverseVisualDirection>[1]) => onChange(updateUniverseVisualDirection(data, patch));
 
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-6" data-cine-universe-direction>
-      <ChoiceGrid columns={8}>
-        {(Object.keys(CINE_MODE_LABELS) as CineMode[]).map((mode) => (
-          <DirectionChoiceCard
-            key={mode}
-            active={direction.mode === mode}
-            icon={null}
-            title={CINE_MODE_LABELS[mode]}
-            shortLabel={CINE_MODE_LABELS[mode]}
-            onClick={() => set({ mode })}
-          />
-        ))}
-      </ChoiceGrid>
-      <ChoiceGrid columns={5}>
-        {ASPECTS.map((aspect) => (
-          <DirectionChoiceCard key={aspect} active={direction.aspectRatio === aspect} icon={null} title={aspect} onClick={() => set({ aspectRatio: aspect })} />
-        ))}
-      </ChoiceGrid>
-      <ChoiceGrid columns={4}>
-        {(Object.keys(CINE_VISUAL_STYLE_LABELS) as CineVisualStyle[]).map((style) => (
-          <DirectionChoiceCard
-            key={style}
-            active={direction.visualStyle === style}
-            icon={null}
-            title={CINE_VISUAL_STYLE_LABELS[style]}
-            shortLabel={CINE_VISUAL_STYLE_LABELS[style]}
-            onClick={() => set({ visualStyle: style })}
-          />
-        ))}
-      </ChoiceGrid>
-      <ChoiceGrid columns={5}>
-        {(Object.keys(CINE_COLOR_GRADING_LABELS) as CineColorGrading[]).map((grading) => (
-          <DirectionChoiceCard
-            key={grading}
-            active={direction.colorGrading === grading}
-            icon={null}
-            title={CINE_COLOR_GRADING_LABELS[grading]}
-            shortLabel={CINE_COLOR_GRADING_LABELS[grading]}
-            onClick={() => set({ colorGrading: grading })}
-          />
-        ))}
-      </ChoiceGrid>
-      <ChoiceGrid columns={3}>
-        {(Object.keys(CINE_LIGHTING_STYLE_LABELS) as CineLightingStyle[]).map((lighting) => (
-          <DirectionChoiceCard
-            key={lighting}
-            active={direction.lightingStyle === lighting}
-            icon={null}
-            title={CINE_LIGHTING_STYLE_LABELS[lighting]}
-            onClick={() => set({ lightingStyle: lighting })}
-          />
-        ))}
-      </ChoiceGrid>
+    <div data-cine-universe-direction>
+      <div className="head">
+        <h1>Dirección artística</h1>
+        <button type="button" className="primary" onClick={() => fileRef.current?.click()}>Importar referencias</button>
+      </div>
       <label className="block">
-        <span className="text-[9px] font-black uppercase tracking-[0.12em] text-white/35">Cámara</span>
-        <TextInput
-          aria-label="Cámara"
-          defaultValue={direction.cameraStyle || ""}
-          onBlur={(event) => set({ cameraStyle: event.target.value })}
-        />
-      </label>
-      <label className="block">
-        <span className="text-[9px] font-black uppercase tracking-[0.12em] text-white/35">Notas</span>
-        <TextArea
+        <textarea
           aria-label="Notas de dirección"
           defaultValue={direction.globalStylePrompt || ""}
+          key={direction.globalStylePrompt}
           onBlur={(event) => set({ globalStylePrompt: event.target.value })}
+          className="lead"
+          style={{ width: "100%", minHeight: 48, background: "transparent", border: 0, resize: "vertical" }}
         />
       </label>
-      <div>
-        <button
-          type="button"
-          className="text-[10px] font-black uppercase tracking-[0.1em] text-white/70 hover:text-white"
-          onClick={() => fileRef.current?.click()}
-        >
-          Añadir referencias
-        </button>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="image/*"
-          multiple
-          className="hidden"
-          aria-label="Referencias de dirección"
-          onChange={(event) => {
-            const files = event.target.files;
-            if (!files?.length) return;
-            void readImageFiles(files).then((images) => onChange(importDirectionReferences(data, images)));
-            event.target.value = "";
-          }}
-        />
+      <div className="mood">
+        {(data.universe?.lookRefs ?? []).slice(0, 6).map((look) => {
+          const image = libraryMaster(look).assetId;
+          const visible = image && /^(https?:|data:|blob:|\/)/.test(image) ? image : undefined;
+          return (
+            <figure key={look.id}>
+              {visible ? <img src={visible} alt="" /> : <span className="missing">Sin imagen</span>}
+              <figcaption>{look.name}</figcaption>
+            </figure>
+          );
+        })}
       </div>
+      <div className="controls">
+        <label>Formato
+          <select aria-label="Formato" value={direction.aspectRatio} onChange={(event) => set({ aspectRatio: event.target.value as CineAspectRatio })}>
+            {ASPECTS.map((aspect) => <option key={aspect}>{aspect}</option>)}
+          </select>
+        </label>
+        <label>Estilo
+          <select aria-label="Estilo" value={direction.visualStyle} onChange={(event) => set({ visualStyle: event.target.value as CineVisualStyle })}>
+            {(Object.keys(CINE_VISUAL_STYLE_LABELS) as CineVisualStyle[]).map((style) => <option key={style} value={style}>{CINE_VISUAL_STYLE_LABELS[style]}</option>)}
+          </select>
+        </label>
+        <label>Color
+          <select aria-label="Color" value={direction.colorGrading} onChange={(event) => set({ colorGrading: event.target.value as CineColorGrading })}>
+            {(Object.keys(CINE_COLOR_GRADING_LABELS) as CineColorGrading[]).map((grading) => <option key={grading} value={grading}>{CINE_COLOR_GRADING_LABELS[grading]}</option>)}
+          </select>
+        </label>
+        <label>Luz
+          <select aria-label="Luz" value={direction.lightingStyle} onChange={(event) => set({ lightingStyle: event.target.value as CineLightingStyle })}>
+            {(Object.keys(CINE_LIGHTING_STYLE_LABELS) as CineLightingStyle[]).map((lighting) => <option key={lighting} value={lighting}>{CINE_LIGHTING_STYLE_LABELS[lighting]}</option>)}
+          </select>
+        </label>
+        <label>Cámara
+          <input aria-label="Cámara" defaultValue={direction.cameraStyle || ""} onBlur={(event) => set({ cameraStyle: event.target.value })} style={{ height: 32, background: "#111", border: "1px solid #252525", padding: "0 8px" }} />
+        </label>
+        <label>Modo
+          <select aria-label="Modo" value={direction.mode} onChange={(event) => set({ mode: event.target.value as CineMode })}>
+            {(Object.keys(CINE_MODE_LABELS) as CineMode[]).map((mode) => <option key={mode} value={mode}>{CINE_MODE_LABELS[mode]}</option>)}
+          </select>
+        </label>
+      </div>
+      <input ref={fileRef} type="file" accept="image/*" multiple className="is-hidden" aria-label="Referencias de dirección" onChange={(event) => {
+        const files = event.target.files;
+        if (!files?.length) return;
+        void readImageFiles(files).then((images) => onChange(importDirectionReferences(data, images)));
+        event.target.value = "";
+      }} />
     </div>
   );
 }

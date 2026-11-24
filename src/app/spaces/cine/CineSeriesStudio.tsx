@@ -1,132 +1,56 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { FoldderStudioHeader } from "../FoldderStudioHeader";
+import "./cine-cinematic.css";
 import {
   CINE_STATUS_LABELS,
   readActiveCineChapter,
   type CineNodeData,
+  type CineScene,
 } from "../cine-types";
-import { type LibraryGenerateRequest } from "../cine-library";
+import { libraryMaster, type LibraryGenerateRequest } from "../cine-library";
 import {
   approveChapterLevel,
-  associateChapterMention,
   chapterProgress,
   createCineChapter,
   deleteCineChapter,
   duplicateCineChapter,
   reorderCineChapters,
   restoreChapterPlan,
-  updateCineChapter,
 } from "../cine-chapters";
 import { canRevertCineSeries, renameActiveCineChapter, renameCineSeries, revertCineSeriesToIndividual, selectCineChapter } from "../cine-series-setup";
+import { getEffectiveCineFrameAsset } from "../cine-engine";
 import { CineChapterScriptPanel } from "./CineChapterScriptPanel";
 import { CineLibraryBoard } from "./CineLibraryBoard";
 import { CineUniverseDirection } from "./CineUniverseDirection";
-import { PillButton, PrimaryButton, cx } from "./CineStudioChrome";
 
-type SeriesZone = "universe" | "chapters";
-type UniverseSection = "direction" | "characters" | "locations" | "props" | "voices" | "references";
+type Screen = "home" | "direction" | "characters" | "locations" | "props" | "voices" | "references" | "chapter";
+type ChapterSurface = "script" | "storyboard" | "video";
+type UniverseSection = "characters" | "locations" | "props" | "voices" | "references";
 
-const UNIVERSE_SECTIONS: Array<{ id: UniverseSection; label: string }> = [
-  { id: "direction", label: "Dirección" },
-  { id: "characters", label: "Personajes" },
-  { id: "locations", label: "Localizaciones" },
-  { id: "props", label: "Atrezo" },
-  { id: "voices", label: "Voces" },
-  { id: "references", label: "Referencias" },
-];
-
-
-function EmptyLine({ children }: { children: React.ReactNode }) {
-  return <p className="py-16 text-center text-[11px] font-black uppercase tracking-[0.14em] text-white/35">{children}</p>;
+function srcOf(assetId?: string) {
+  if (!assetId) return undefined;
+  return /^(https?:|data:|blob:|\/)/.test(assetId) ? assetId : undefined;
 }
 
-function ChapterStatus({
-  data,
-  onChange,
-  title,
-  onTitle,
-  onCommitTitle,
-  onDelete,
-}: {
-  data: CineNodeData;
-  onChange: (next: CineNodeData) => void;
-  title: string;
-  onTitle: (value: string) => void;
-  onCommitTitle: () => void;
-  onDelete: () => void;
-}) {
-  const active = readActiveCineChapter(data);
-  if (!active) return null;
-  const progress = chapterProgress(active);
-  const universe = data.universe;
-  return (
-    <div className="border-b border-white/10 px-4 py-3">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="text-[9px] font-black uppercase tracking-[0.12em] text-white/35">Capítulo {active.order}</div>
-          <input
-            data-cine-chapter-title
-            aria-label="Nombre del capítulo"
-            value={title}
-            onChange={(event) => onTitle(event.target.value)}
-            onBlur={onCommitTitle}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") event.currentTarget.blur();
-            }}
-            className="mt-1 w-full bg-transparent text-lg font-semibold tracking-[-0.02em] text-white outline-none"
-          />
-        </div>
-        <div className="text-right text-[10px] font-black uppercase tracking-[0.08em] text-white/45" data-cine-chapter-status>
-          <div>{CINE_STATUS_LABELS[active.status]}</div>
-          <div className="mt-1 text-white/30">{progress.shots} planos · {progress.duration} s · fotogramas {progress.frames}/{progress.shots} · vídeo {progress.videos}/{progress.shots}</div>
-        </div>
-      </div>
-      <input
-        aria-label="Descripción del capítulo"
-        defaultValue={active.description || ""}
-        key={`${active.id}-description`}
-        placeholder="Descripción"
-        onBlur={(event) => onChange(updateCineChapter(data, active.id, { description: event.target.value }))}
-        className="mt-2 w-full bg-transparent text-sm text-white/70 outline-none placeholder:text-white/25"
-      />
-      <div className="mt-3 flex flex-wrap gap-3 text-[10px] font-black uppercase tracking-[0.08em] text-white/55">
-        <button type="button" onClick={() => onChange(reorderCineChapters(data, active.id, -1))}>Subir</button>
-        <button type="button" onClick={() => onChange(reorderCineChapters(data, active.id, 1))}>Bajar</button>
-        <button type="button" onClick={() => onChange(duplicateCineChapter(data, active.id))}>Duplicar</button>
-        <button type="button" onClick={() => onChange(duplicateCineChapter(data, active.id, { copyMedia: true }))}>Duplicar con medios</button>
-        <button type="button" onClick={onDelete}>Eliminar</button>
-        <button type="button" onClick={() => onChange(approveChapterLevel(data, active.id, "planning"))}>Aprobar planificación</button>
-        <button type="button" onClick={() => onChange(approveChapterLevel(data, active.id, "frames"))}>Aprobar fotogramas</button>
-        <button type="button" onClick={() => onChange(approveChapterLevel(data, active.id, "video"))}>Aprobar vídeo</button>
-        {active.planArchive?.length ? <button type="button" onClick={() => onChange(restoreChapterPlan(data, active.id))}>Recuperar planificación</button> : null}
-      </div>
-      {active.planningStale ? <p className="mt-2 text-xs text-amber-100/80">El guion cambió. Analízalo de nuevo cuando quieras. La planificación actual se conserva.</p> : null}
-      {active.unresolvedMentions.length ? (
-        <div className="mt-3 flex flex-col gap-2">
-          {active.unresolvedMentions.map((mention) => (
-            <label key={mention.id} className="flex items-center gap-3 text-xs text-white/70">
-              <span>{mention.name} sin asociar</span>
-              <select
-                aria-label={`Asociar ${mention.name}`}
-                className="bg-transparent text-white outline-none"
-                defaultValue=""
-                onChange={(event) => {
-                  if (event.target.value) onChange(associateChapterMention(data, active.id, mention.id, event.target.value));
-                }}
-              >
-                <option value="">Elegir</option>
-                {(mention.kind === "location" ? universe?.locations : mention.kind === "prop" ? universe?.props : universe?.characters)?.map((item) => (
-                  <option key={item.id} value={item.id}>{item.name}</option>
-                ))}
-              </select>
-            </label>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
+function sceneStill(scene?: CineScene) {
+  if (!scene) return undefined;
+  const role = scene.framesMode === "start_end" ? "start" : "single";
+  return srcOf(getEffectiveCineFrameAsset(scene.frames[role]));
+}
+
+function Icon({ name }: { name: "menu" | "close" | "more" | "home" | "eye" | "user" | "place" | "box" | "wave" | "grid" }) {
+  const common = { width: 15, height: 15, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.2 };
+  if (name === "menu") return <svg {...common}><path d="M2 4h12M2 8h12M2 12h12" /></svg>;
+  if (name === "close") return <svg {...common}><path d="M4 4l8 8M12 4l-8 8" /></svg>;
+  if (name === "more") return <svg {...common}><path d="M3 8h.01M8 8h.01M13 8h.01" strokeWidth="2" /></svg>;
+  if (name === "home") return <svg {...common}><path d="M2 7l6-4 6 4v6H2z" /></svg>;
+  if (name === "eye") return <svg {...common}><path d="M1 8s3-4 7-4 7 4 7 4-3 4-7 4-7-4-7-4z" /><circle cx="8" cy="8" r="2" /></svg>;
+  if (name === "user") return <svg {...common}><circle cx="8" cy="6" r="2.2" /><path d="M3.5 13c.6-2 2.2-3 4.5-3s3.9 1 4.5 3" /></svg>;
+  if (name === "place") return <svg {...common}><path d="M8 14s4-3.4 4-7a4 4 0 1 0-8 0c0 3.6 4 7 4 7z" /><circle cx="8" cy="7" r="1.2" /></svg>;
+  if (name === "box") return <svg {...common}><path d="M2 5l6-3 6 3-6 3zM2 5v6l6 3 6-3V5" /></svg>;
+  if (name === "wave") return <svg {...common}><path d="M2 8h2l1.5-3 2 6 2-4 1.5 1H14" /></svg>;
+  return <svg {...common}><path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z" /></svg>;
 }
 
 export function CineSeriesStudio({
@@ -141,239 +65,192 @@ export function CineSeriesStudio({
   onChange: (next: CineNodeData) => void;
   onClose: () => void;
   onGenerate?: (request: LibraryGenerateRequest) => void;
-  libraryFocus?: { section: UniverseSection; id: string } | null;
-  chapterWorkspace?: React.ReactNode;
+  libraryFocus?: { section: UniverseSection | "direction"; id: string } | null;
+  chapterWorkspace?: (surface: "storyboard" | "video") => React.ReactNode;
 }) {
   const chapters = data.chapters ?? [];
   const active = readActiveCineChapter(data);
-  const [zone, setZone] = useState<SeriesZone>(libraryFocus ? "universe" : chapters.length > 0 ? "chapters" : "universe");
-  const [section, setSection] = useState<UniverseSection>(libraryFocus?.section ?? "direction");
+  const [screen, setScreen] = useState<Screen>(libraryFocus ? (libraryFocus.section === "direction" ? "direction" : libraryFocus.section) : "home");
+  const [chapterSurface, setChapterSurface] = useState<ChapterSurface>("storyboard");
+  const [navOpen, setNavOpen] = useState(true);
   const [seriesTitle, setSeriesTitle] = useState(data.seriesTitle || "Serie");
   const [chapterTitle, setChapterTitle] = useState(active?.title || "");
-  const [chapterQuery, setChapterQuery] = useState("");
+  const [menu, setMenu] = useState(false);
   const [deleteChapterId, setDeleteChapterId] = useState<string | null>(null);
   const [revertOpen, setRevertOpen] = useState(false);
   const reversible = canRevertCineSeries(data);
+  const cover = srcOf(libraryMaster(data.universe?.locations[0] ?? { references: [] }).assetId)
+    || srcOf(libraryMaster(data.universe?.characters[0] ?? { references: [] }).assetId)
+    || sceneStill(chapters[0]?.scenes[0]);
 
   useEffect(() => {
     if (!libraryFocus) return;
-    setZone("universe");
-    setSection(libraryFocus.section);
+    setScreen(libraryFocus.section === "direction" ? "direction" : libraryFocus.section);
   }, [libraryFocus]);
-
-  useEffect(() => {
-    setSeriesTitle(data.seriesTitle || "Serie");
-  }, [data.seriesTitle]);
-
-  useEffect(() => {
-    setChapterTitle(active?.title || "");
-  }, [active?.id, active?.title]);
+  useEffect(() => { setSeriesTitle(data.seriesTitle || "Serie"); }, [data.seriesTitle]);
+  useEffect(() => { setChapterTitle(active?.title || ""); }, [active?.id, active?.title]);
 
   const commitSeriesTitle = () => {
     const next = renameCineSeries(data, seriesTitle);
     if (next === data) setSeriesTitle(data.seriesTitle || "Serie");
     else onChange(next);
   };
-
   const commitChapterTitle = () => {
     if (!active) return;
     const next = renameActiveCineChapter(data, active.id, chapterTitle);
     if (next === data) setChapterTitle(active.title);
     else onChange(next);
   };
+  const openChapter = (id: string) => {
+    if (active?.id !== id) onChange(selectCineChapter(data, id));
+    const chapter = chapters.find((item) => item.id === id);
+    setChapterSurface(chapter?.scenes.length ? "storyboard" : "script");
+    setScreen("chapter");
+    setMenu(false);
+  };
+
+  const counts = {
+    characters: data.universe?.characters.length ?? 0,
+    locations: data.universe?.locations.length ?? 0,
+    props: data.universe?.props.length ?? 0,
+  };
 
   return (
-    <div
-      className="fixed inset-0 z-[100090] flex flex-col bg-[#0b0f14] text-white"
-      data-foldder-studio-panel
-      data-foldder-cine-studio
-      data-cine-series-studio
-      role="dialog"
-      aria-modal="true"
-      aria-label="Cine serie"
-      style={{ ["--foldder-studio-accent" as string]: "#de323f" }}
-    >
-      <FoldderStudioHeader
-        nodeType="cine"
-        nodeLabel={seriesTitle || "Serie"}
-        subtitle={active ? active.title : "Serie"}
-        onClose={onClose}
-        titleSlot={
-          <div className="flex min-w-0 flex-1 items-center gap-4">
-            <input
-              data-cine-series-title
-              aria-label="Nombre de la serie"
-              value={seriesTitle}
-              onChange={(event) => setSeriesTitle(event.target.value)}
-              onBlur={commitSeriesTitle}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") event.currentTarget.blur();
-              }}
-              className="min-w-0 flex-1 bg-transparent text-[11px] font-black uppercase tracking-[0.1em] text-white outline-none placeholder:text-white/30"
-              placeholder="Nombre de la serie"
-            />
-            <span className="shrink-0 truncate text-[10px] font-medium uppercase tracking-[0.08em] text-white/45">
-              {active ? active.title : "Sin capítulos"}
-            </span>
-          </div>
-        }
-        actions={
-          reversible ? (
-            <button
-              type="button"
-              data-cine-revert
-              title="Volver a producción individual"
-              className="flex h-10 items-center px-3 text-[10px] font-black uppercase tracking-[0.08em] text-white/55 transition hover:bg-black/40 hover:text-white"
-              onClick={() => setRevertOpen(true)}
-            >
-              Individual
-            </button>
-          ) : null
-        }
-      />
-
-      <nav className="flex h-10 shrink-0 divide-x divide-white/10 border-b border-white/10 bg-white/[0.06]" aria-label="Serie">
-        {([
-          ["universe", "Universo"],
-          ["chapters", "Capítulos"],
-        ] as const).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            data-cine-zone={id}
-            aria-current={zone === id ? "page" : undefined}
-            onClick={() => setZone(id)}
-            className={cx(
-              "flex flex-1 items-center justify-center text-[10px] font-black uppercase tracking-[0.1em] transition",
-              zone === id ? "bg-white text-slate-950" : "text-white/45 hover:bg-white/[0.08] hover:text-white",
-            )}
-          >
-            {label}
-            {id === "chapters" ? <span className="ml-2 text-current/60">{chapters.length}</span> : null}
-          </button>
-        ))}
-      </nav>
-
-      {zone === "universe" ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex h-10 shrink-0 divide-x divide-white/10 overflow-x-auto border-b border-white/10" aria-label="Universo">
-            {UNIVERSE_SECTIONS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                data-cine-universe-section={item.id}
-                aria-current={section === item.id ? "page" : undefined}
-                onClick={() => setSection(item.id)}
-                className={cx(
-                  "shrink-0 px-4 text-[10px] font-black uppercase tracking-[0.08em] transition",
-                  section === item.id
-                    ? "text-white shadow-[inset_0_-2px_0_var(--foldder-studio-accent,#de323f)]"
-                    : "text-white/38 hover:text-white/70",
-                )}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-          <main className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-6 py-6">
-            {section === "direction" ? <CineUniverseDirection data={data} onChange={onChange} /> : null}
-            {section !== "direction" ? (
-              <CineLibraryBoard
-                data={data}
-                section={section}
-                focusId={libraryFocus?.section === section ? libraryFocus.id : null}
-                onChange={onChange}
-                onGenerate={onGenerate}
-              />
-            ) : null}
-          </main>
-        </div>
-      ) : (
-        <div className="flex min-h-0 flex-1">
-          <aside className="flex w-56 shrink-0 flex-col border-r border-white/10" aria-label="Capítulos" data-cine-chapter-list>
-            <div className="flex items-center gap-2 border-b border-white/10 px-3 py-2">
-              <input
-                aria-label="Buscar capítulo"
-                value={chapterQuery}
-                onChange={(event) => setChapterQuery(event.target.value)}
-                placeholder="Buscar"
-                className="w-full bg-transparent text-xs text-white outline-none placeholder:text-white/30"
-              />
-              <button type="button" className="shrink-0 text-[10px] font-black uppercase tracking-[0.08em] text-white/70" onClick={() => onChange(createCineChapter(data))}>Nuevo</button>
+    <div className="cine-ux" data-foldder-studio-panel data-foldder-cine-studio data-cine-series-studio role="dialog" aria-modal="true" aria-label="Cine serie">
+      <header className="top">
+        <button type="button" className="icon" aria-label={navOpen ? "Plegar navegación" : "Mostrar navegación"} onClick={() => setNavOpen((value) => !value)}><Icon name="menu" /></button>
+        <span className="mark">Cine</span>
+        <input data-cine-series-title aria-label="Nombre de la serie" value={seriesTitle} onChange={(event) => setSeriesTitle(event.target.value)} onBlur={commitSeriesTitle} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
+        <span className="spacer" />
+        {reversible ? <button type="button" className="text-btn" data-cine-revert onClick={() => setRevertOpen(true)}>Individual</button> : null}
+        <button type="button" className="icon" aria-label="Cerrar estudio" onClick={onClose}><Icon name="close" /></button>
+      </header>
+      <div className="body">
+        {navOpen ? (
+          <nav className="nav" aria-label="Cine">
+            <div className="nav-fixed">
+              <p>Producción</p>
+              <button type="button" className={screen === "home" ? "on" : ""} onClick={() => setScreen("home")}><Icon name="home" />Resumen</button>
+              <p>Universo</p>
+              <button type="button" className={screen === "direction" ? "on" : ""} onClick={() => setScreen("direction")}><Icon name="eye" />Dirección artística</button>
+              <button type="button" data-cine-universe-section="characters" className={screen === "characters" ? "on" : ""} onClick={() => setScreen("characters")}><Icon name="user" />Personajes</button>
+              <button type="button" data-cine-universe-section="locations" className={screen === "locations" ? "on" : ""} onClick={() => setScreen("locations")}><Icon name="place" />Localizaciones</button>
+              <button type="button" data-cine-universe-section="props" className={screen === "props" ? "on" : ""} onClick={() => setScreen("props")}><Icon name="box" />Atrezo</button>
+              <button type="button" data-cine-universe-section="voices" className={screen === "voices" ? "on" : ""} onClick={() => setScreen("voices")}><Icon name="wave" />Voces</button>
+              <button type="button" data-cine-universe-section="references" className={screen === "references" ? "on" : ""} onClick={() => setScreen("references")}><Icon name="grid" />Referencias</button>
+              <p>Capítulos</p>
             </div>
-            <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto">
-              {chapters.length ? (
-                chapters.filter((chapter) => chapter.title.toLowerCase().includes(chapterQuery.trim().toLowerCase())).map((chapter) => {
-                  const selected = chapter.id === active?.id;
-                  return (
-                    <button
-                      key={chapter.id}
-                      type="button"
-                      data-cine-chapter-id={chapter.id}
-                      onClick={() => onChange(selectCineChapter(data, chapter.id))}
-                      className={cx(
-                        "flex h-11 w-full items-center gap-3 border-b border-white/8 px-4 text-left transition",
-                        selected ? "bg-[var(--foldder-studio-accent,#de323f)]/16 text-white" : "text-white/55 hover:bg-white/[0.04] hover:text-white",
-                      )}
-                    >
-                      <span className="w-6 shrink-0 text-[10px] font-black tabular-nums text-white/35">{chapter.order}</span>
-                      <span className="truncate text-[11px] font-semibold">{chapter.title}</span>
-                    </button>
-                  );
-                })
+            <div className="chapters" data-cine-chapter-list>
+              {chapters.map((chapter) => (
+                <button type="button" key={chapter.id} data-cine-chapter-id={chapter.id} className={screen === "chapter" && active?.id === chapter.id ? "on" : ""} onClick={() => openChapter(chapter.id)}>
+                  <i>{String(chapter.order).padStart(2, "0")}</i>
+                  <span>{chapter.title}</span>
+                  <em>{chapter.scenes.length ? `${chapterProgress(chapter).shots} planos` : "Sin guion"}</em>
+                </button>
+              ))}
+              <button type="button" className="add" onClick={() => { onChange(createCineChapter(data)); setScreen("chapter"); setChapterSurface("script"); }}>Nuevo capítulo</button>
+            </div>
+          </nav>
+        ) : null}
+        <main className="stage">
+          {screen === "home" ? (
+            <section className="home">
+              {!chapters.length && counts.characters === 0 ? (
+                <div className="drop">
+                  <h1>Empieza la serie</h1>
+                  <p>Importa imágenes del universo o crea el primer capítulo. No hace falta completar todas las fichas antes del guion.</p>
+                  <div className="row">
+                    <button type="button" className="primary" onClick={() => setScreen("characters")}>Importar imágenes</button>
+                    <button type="button" className="ghost" onClick={() => { onChange(createCineChapter(data)); setScreen("chapter"); setChapterSurface("script"); }}>Crear el primer capítulo</button>
+                  </div>
+                </div>
               ) : (
-                <p className="px-4 py-6 text-[10px] font-black uppercase tracking-[0.12em] text-white/30">Sin capítulos</p>
+                <>
+                  <button type="button" className="hero" onClick={() => { const id = active?.id || chapters[0]?.id; if (id) openChapter(id); }}>
+                    {cover ? <img src={cover} alt="" /> : <span className="bare-hero">Sin imagen de portada</span>}
+                    <span className="hero-copy">
+                      <p className="kicker">Serie · {data.universe?.visualDirection?.aspectRatio || data.visualDirection.aspectRatio}</p>
+                      <h1>{seriesTitle || "Serie"}</h1>
+                      <p>{counts.characters} personajes · {counts.locations} localizaciones · {counts.props} objetos · {chapters.length} capítulos</p>
+                      {chapters[0] ? <span className="primary">Continuar producción</span> : null}
+                    </span>
+                  </button>
+                  <div className="chapter-row">
+                    {chapters.map((chapter) => {
+                      const progress = chapterProgress(chapter);
+                      const still = sceneStill(chapter.scenes[0]);
+                      return (
+                        <button type="button" key={chapter.id} className={still ? "tile" : "tile bare"} onClick={() => openChapter(chapter.id)}>
+                          {still ? <img src={still} alt="" /> : <span className="bare-face">Sin imagen</span>}
+                          <span><b>{String(chapter.order).padStart(2, "0")}</b><strong>{chapter.title}</strong><em>{progress.shots ? `${progress.duration} s · ${chapter.status === "empty" ? `${progress.shots} planos` : CINE_STATUS_LABELS[chapter.status]}` : "Sin guion"}</em></span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
               )}
-            </div>
-          </aside>
-          <div className="flex min-w-0 flex-1 flex-col">
-            {active ? (
-              <ChapterStatus
-                data={data}
-                onChange={onChange}
-                title={chapterTitle}
-                onTitle={setChapterTitle}
-                onCommitTitle={commitChapterTitle}
-                onDelete={() => setDeleteChapterId(active.id)}
-              />
-            ) : null}
-            {active ? <CineChapterScriptPanel data={data} onChange={onChange} /> : null}
-            <div className="min-h-0 flex-1">
-              {active && chapterWorkspace ? chapterWorkspace : <EmptyLine>Sin capítulos</EmptyLine>}
-            </div>
-          </div>
-        </div>
-      )}
-
+            </section>
+          ) : null}
+          {screen === "direction" ? <CineUniverseDirection data={data} onChange={onChange} /> : null}
+          {screen === "characters" || screen === "locations" || screen === "props" || screen === "voices" || screen === "references" ? (
+            <CineLibraryBoard data={data} section={screen} focusId={libraryFocus?.section === screen ? libraryFocus.id : null} onChange={onChange} onGenerate={onGenerate} />
+          ) : null}
+          {screen === "chapter" && active ? (
+            <>
+              <div className="chapter-head">
+                <div>
+                  <input aria-label="Nombre del capítulo" data-cine-chapter-title value={chapterTitle} onChange={(event) => setChapterTitle(event.target.value)} onBlur={commitChapterTitle} style={{ background: "transparent", border: 0, fontFamily: '"Passion One", sans-serif', fontSize: 36, width: "100%" }} />
+                  <p data-cine-chapter-status>{active.scenes.length ? `${chapterProgress(active).shots} planos · ${chapterProgress(active).duration} s${active.status === "empty" ? "" : ` · ${CINE_STATUS_LABELS[active.status]}`}` : CINE_STATUS_LABELS[active.status]}</p>
+                </div>
+                <button type="button" className="icon" aria-label="Acciones del capítulo" aria-expanded={menu} onClick={() => setMenu((value) => !value)}><Icon name="more" /></button>
+                {menu ? (
+                  <div className="menu" role="menu">
+                    <button type="button" onClick={() => onChange(reorderCineChapters(data, active.id, -1))}>Subir</button>
+                    <button type="button" onClick={() => onChange(reorderCineChapters(data, active.id, 1))}>Bajar</button>
+                    <button type="button" onClick={() => onChange(duplicateCineChapter(data, active.id))}>Duplicar</button>
+                    <button type="button" onClick={() => onChange(duplicateCineChapter(data, active.id, { copyMedia: true }))}>Duplicar con medios</button>
+                    <button type="button" onClick={() => onChange(approveChapterLevel(data, active.id, "planning"))}>Aprobar planificación</button>
+                    <button type="button" onClick={() => onChange(approveChapterLevel(data, active.id, "frames"))}>Aprobar fotogramas</button>
+                    <button type="button" onClick={() => onChange(approveChapterLevel(data, active.id, "video"))}>Aprobar vídeo</button>
+                    {active.planArchive?.length ? <button type="button" onClick={() => onChange(restoreChapterPlan(data, active.id))}>Recuperar planificación</button> : null}
+                    <button type="button" className="danger" onClick={() => { setMenu(false); setDeleteChapterId(active.id); }}>Eliminar</button>
+                  </div>
+                ) : null}
+              </div>
+              <div className="subnav" role="tablist">
+                <button type="button" aria-current={chapterSurface === "script" ? "page" : undefined} onClick={() => setChapterSurface("script")}>Guion</button>
+                <button type="button" aria-current={chapterSurface === "storyboard" ? "page" : undefined} onClick={() => setChapterSurface("storyboard")}>Storyboard</button>
+                <button type="button" aria-current={chapterSurface === "video" ? "page" : undefined} onClick={() => setChapterSurface("video")}>Vídeo</button>
+              </div>
+              {chapterSurface === "script" ? <CineChapterScriptPanel data={data} onChange={onChange} /> : null}
+              <div className={chapterSurface === "script" ? "is-hidden" : undefined}>
+                {chapterWorkspace?.(chapterSurface === "video" ? "video" : "storyboard")}
+              </div>
+            </>
+          ) : null}
+          {screen === "chapter" && !active ? <p className="note">Todavía no hay capítulos.</p> : null}
+        </main>
+      </div>
       {deleteChapterId ? (
-        <div className="fixed inset-0 z-[100110] flex items-center justify-center bg-black/70 px-6" role="alertdialog" aria-label="Eliminar capítulo">
-          <div className="w-full max-w-md">
-            <p className="text-sm leading-relaxed text-white">Se elimina este capítulo. El universo y el material de los demás capítulos se quedan.</p>
-            <div className="mt-6 flex gap-3">
-              <PillButton type="button" onClick={() => setDeleteChapterId(null)}>Cancelar</PillButton>
-              <PrimaryButton type="button" onClick={() => { onChange(deleteCineChapter(data, deleteChapterId)); setDeleteChapterId(null); }}>Eliminar</PrimaryButton>
+        <div className="dialog" role="alertdialog" aria-label="Eliminar capítulo">
+          <article>
+            <p>Se elimina este capítulo. El universo y el material de los demás capítulos se quedan.</p>
+            <div className="row">
+              <button type="button" className="ghost" onClick={() => setDeleteChapterId(null)}>Cancelar</button>
+              <button type="button" className="primary" onClick={() => { onChange(deleteCineChapter(data, deleteChapterId)); setDeleteChapterId(null); }}>Eliminar</button>
             </div>
-          </div>
+          </article>
         </div>
       ) : null}
       {revertOpen ? (
-        <div className="fixed inset-0 z-[100110] flex items-center justify-center bg-black/70 px-6" role="alertdialog" aria-label="Volver a producción individual">
-          <div className="w-full max-w-md">
-            <p className="text-sm leading-relaxed text-white">Esta serie vuelve a ser una producción individual. El universo y el capítulo de la copia se retiran. Los medios se quedan.</p>
-            <div className="mt-6 flex gap-3">
-              <PillButton type="button" data-cine-revert-cancel onClick={() => setRevertOpen(false)}>Cancelar</PillButton>
-              <PrimaryButton
-                type="button"
-                data-cine-revert-confirm
-                onClick={() => {
-                  setRevertOpen(false);
-                  onChange(revertCineSeriesToIndividual(data));
-                }}
-              >
-                Volver
-              </PrimaryButton>
+        <div className="dialog" role="alertdialog" aria-label="Volver a producción individual">
+          <article>
+            <p>Esta serie vuelve a ser una producción individual. El universo y el capítulo de la copia se retiran. Los medios se quedan.</p>
+            <div className="row">
+              <button type="button" className="ghost" data-cine-revert-cancel onClick={() => setRevertOpen(false)}>Cancelar</button>
+              <button type="button" className="primary" data-cine-revert-confirm onClick={() => { setRevertOpen(false); onChange(revertCineSeriesToIndividual(data)); }}>Volver</button>
             </div>
-          </div>
+          </article>
         </div>
       ) : null}
     </div>

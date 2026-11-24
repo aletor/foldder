@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -58,15 +58,12 @@ describe("Cine series studio", () => {
     const onChange = vi.fn();
     studio(series, onChange);
     expect(screen.getByLabelText("Nombre de la serie")).toHaveValue("Serie");
-    await user.click(screen.getByRole("button", { name: /Capítulos/ }));
-    expect(screen.getAllByText("Sin capítulos").length).toBeGreaterThan(0);
-    await user.click(screen.getByRole("button", { name: "Universo" }));
     await user.click(screen.getByRole("button", { name: "Personajes" }));
-    expect(screen.getByText("Sin personajes")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Importar imágenes" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Atrezo" }));
-    expect(screen.getByText("Sin atrezo")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Atrezo" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Voces" }));
-    expect(screen.getByText("Sin voces")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Voces" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Individual" }));
     await user.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(onChange).not.toHaveBeenCalled();
@@ -97,7 +94,6 @@ describe("Cine series studio", () => {
 
     onChange.mockClear();
     studio(normalizeCineData(converted), onChange);
-    await user.click(screen.getByRole("button", { name: "Universo" }));
     await user.click(screen.getByRole("button", { name: "Personajes" }));
     expect(screen.getByText("Lara")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Individual" }));
@@ -105,5 +101,23 @@ describe("Cine series studio", () => {
     expect(onChange.mock.calls[0][0].productionMode).toBe("single");
     expect(onChange.mock.calls[0][0].chapters).toBeUndefined();
     expect(convertCineIndividualToSeries(converted)).toBe(converted);
+  });
+
+  it("opens an empty chapter on the script and an empty storyboard", async () => {
+    const user = userEvent.setup();
+    const series = normalizeCineData(chooseCineSeriesProduction(createEmptyCineNodeData()));
+    const onChange = vi.fn();
+    studio(series, onChange);
+    await user.click(screen.getByRole("button", { name: "Crear el primer capítulo" }));
+    const created = onChange.mock.calls[0][0] as CineNodeData;
+    expect(created.chapters).toHaveLength(1);
+    cleanup();
+    studio(normalizeCineData(created));
+    await user.click(screen.getAllByRole("button", { name: /Capítulo 1/ })[0]!);
+    expect(screen.getByLabelText("Adjuntar guion")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Storyboard" }));
+    expect(screen.getByText("Todavía no hay planos. Interpreta el guion para construir el storyboard.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Vídeo" }));
+    expect(screen.getByText("Todavía no hay planos de vídeo.")).toBeInTheDocument();
   });
 });

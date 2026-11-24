@@ -83,22 +83,15 @@ export function CineChapterScriptPanel({ data, onChange }: { data: CineNodeData;
   };
 
   return (
-    <section className="border-b border-white/10 px-4 py-3" aria-label="Guion del capítulo">
-      <div className="flex flex-wrap items-center gap-3">
-        <label className="text-sm text-white/80">
+    <section className={chapter.scenes.length ? "" : "drop"} aria-label="Guion del capítulo">
+      <div className="row">
+        <label className="text-sm">
           Adjuntar guion
-          <input
-            className="ml-3 text-xs text-white/60"
-            aria-label="Adjuntar guion"
-            type="file"
-            multiple
-            accept=".pdf,.docx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp"
-            onChange={(event) => void importFiles(event.target.files)}
-          />
+          <input className="ml-3" aria-label="Adjuntar guion" type="file" multiple accept=".pdf,.docx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp" onChange={(event) => void importFiles(event.target.files)} />
         </label>
-        <button type="button" className="text-sm text-white" onClick={() => onChange(setChapterScriptMode(data, chapter.id, "literary"))}>Literario</button>
-        <button type="button" className="text-sm text-white" onClick={() => onChange(setChapterScriptMode(data, chapter.id, "technical"))}>Técnico</button>
-        <button type="button" className="text-sm font-semibold text-white" onClick={() => onChange(interpretChapter(data, chapter.id))}>
+        <button type="button" className="ghost" onClick={() => onChange(setChapterScriptMode(data, chapter.id, "literary"))}>Literario</button>
+        <button type="button" className="ghost" onClick={() => onChange(setChapterScriptMode(data, chapter.id, "technical"))}>Técnico</button>
+        <button type="button" className="primary" onClick={() => onChange(interpretChapter(data, chapter.id))}>
           {chapter.script.scriptMode === "technical" ? "Interpretar" : "Analizar"}
         </button>
         {chapter.pendingDocumentId ? (
@@ -128,18 +121,23 @@ export function CineChapterScriptPanel({ data, onChange }: { data: CineNodeData;
       {chapter.associations?.filter((item) => item.status !== "resolved").map((item) => (
         <AssociationRow key={item.id} data={data} chapterId={chapter.id} associationId={item.id} mention={item.mention} status={item.status} kind={item.kind} onChange={onChange} />
       ))}
-      {chapter.script.scriptMode === "technical" && chapter.scenes.length ? (
-        <ol className="mt-3 grid gap-2">
-          {chapter.scenes.map((scene) => (
-            <li key={scene.id} className="text-sm leading-relaxed text-white/80">
-              <span className="font-semibold text-white">{scene.title}</span>
-              {scene.durationSeconds !== undefined ? ` · ${scene.durationSeconds}s` : " · duración pendiente"}
-              {scene.document?.timecodeIn ? ` · ${scene.document.timecodeIn}–${scene.document.timecodeOut}` : ""}
-              {scene.shot.action ? ` · ${scene.shot.action}` : ""}
-              {scene.voiceOver ? ` · “${scene.voiceOver}”` : ""}
-            </li>
-          ))}
-        </ol>
+      {chapter.scenes.length ? (
+        <table className="plan">
+          <thead>
+            <tr><th>#</th><th>Duración</th><th>Plano</th><th>Acción</th><th>Locución</th></tr>
+          </thead>
+          <tbody>
+            {chapter.scenes.map((scene) => (
+              <tr key={scene.id}>
+                <td>{scene.order}</td>
+                <td>{scene.durationSeconds !== undefined ? `${scene.durationSeconds} s` : "—"}</td>
+                <td>{scene.title}</td>
+                <td>{scene.shot.action || scene.visualSummary}{scene.document?.timecodeIn ? ` · ${scene.document.timecodeIn}–${scene.document.timecodeOut}` : ""}</td>
+                <td>{scene.voiceOver || "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       ) : null}
     </section>
   );

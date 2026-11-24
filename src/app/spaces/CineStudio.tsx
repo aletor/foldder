@@ -105,6 +105,7 @@ import type { MediaListItem } from "./media-list-output";
 import { StudioNodePortal } from "./studio-node/studio-node-architecture";
 import { CineProductionChoice } from "./cine/CineProductionChoice";
 import { CineSeriesStudio } from "./cine/CineSeriesStudio";
+import { CinematicStoryboard, CinematicVideo } from "./cine/CinematicProduction";
 import { chooseCineSeriesProduction, commitCineIndividualProduction, convertCineIndividualToSeries } from "./cine-series-setup";
 import { applyChapterAnalysis, chapterSceneBlocked, commitChapterView, deliverOriginFrame, deliverOriginVideo, markOriginFrameStatus, projectChapterStudio } from "./cine-chapters";
 import { interpretChapter } from "./cine-script";
@@ -186,6 +187,7 @@ export type CineStudioProps = {
   onSaveApprovedFrame?: (scene: CineScene, role: CineFrame["role"]) => void;
   scriptMode?: "literary" | "technical" | "mixed";
   onInterpretTechnical?: () => void;
+  cinematicTab?: "storyboard" | "output";
 };
 
 const aspectRatios: CineAspectRatio[] = ["16:9", "9:16", "1:1", "4:5", "2.39:1"];
@@ -953,6 +955,7 @@ export function CineStudio({
   onSaveApprovedFrame,
   scriptMode = "literary",
   onInterpretTechnical,
+  cinematicTab,
 }: CineStudioProps) {
   const [activeTab, setActiveTab] = useState<CineStudioTab>(initialTab ?? "direction");
   const [promptPreview, setPromptPreview] = useState<{ title: string; prompt: string; negativePrompt?: string; details?: Array<[string, string]> } | null>(null);
@@ -1544,6 +1547,22 @@ export function CineStudio({
     }
   }, [frameSession, generateImageInCine, generatingTarget, safeData, sceneBlocked, selectedFrames]);
 
+  const generatePendingFrames = useCallback(async () => {
+    if (generatingTarget) return;
+    const jobs = viewRef.current.scenes.flatMap((scene) => {
+      const roles = scene.framesMode === "start_end" ? (["start", "end"] as CineFrame["role"][]) : (["single"] as CineFrame["role"][]);
+      return roles.filter((role) => !getEffectiveCineFrameAsset(scene.frames[role])).map((role) => ({ scene, role }));
+    }).filter(({ scene }) => !sceneBlocked?.(scene));
+    if (!jobs.length) return;
+    for (let i = 0; i < jobs.length; i += 1) {
+      const { scene: source, role } = jobs[i]!;
+      const scene = viewRef.current.scenes.find((item) => item.id === source.id);
+      if (!scene) continue;
+      setGenerationMessage(`Generando pendiente ${i + 1}/${jobs.length}...`);
+      await generateImageInCine(frameSession(scene, role, "generate"), `frame:${scene.id}:${role}`);
+    }
+  }, [frameSession, generateImageInCine, generatingTarget, sceneBlocked]);
+
   const prepareAllVideoPlans = useCallback(() => {
     let prepared = 0;
     let pending = 0;
@@ -1859,10 +1878,13 @@ export function CineStudio({
           onClose={onClose}
           onGenerate={onOpenImageStudio ? openLibraryImageStudio : undefined}
           libraryFocus={libraryFocus}
-          chapterWorkspace={activeChapterId ? (
+          chapterWorkspace={(surface) => {
+            if (!activeChapterId) return null;
+            return (
             <CineStudio
               key={activeChapterId}
               embedded
+              cinematicTab={surface === "video" ? "output" : "storyboard"}
               chapterId={activeChapterId}
               nodeId={nodeId}
               data={projectChapterStudio(safeData, activeChapterId)}
@@ -1907,7 +1929,8 @@ export function CineStudio({
                 onChange(next);
               }}
             />
-          ) : null}
+            );
+          }}
         />
       </StudioNodePortal>
     );
@@ -1916,7 +1939,7 @@ export function CineStudio({
   const shell = (
     <div
       className={embedded
-        ? "flex min-h-0 flex-1 flex-col bg-[#0b0f14] text-white"
+        ? `cine-ux cine-ux-embed flex flex-col text-white${cinematicTab ? "" : " min-h-0 flex-1 bg-[#0b0f14]"}`
         : "fixed inset-0 z-[100090] flex flex-col bg-[#0b0f14] text-white"}
       data-foldder-studio-panel
       data-foldder-studio-flush
@@ -1934,6 +1957,8 @@ export function CineStudio({
         onClose={onClose}
       />
       )}
+      {cinematicTab ? null : (
+      <>
       <CineStudioTabBar
         tabs={tabsWithAccess}
         activeTab={activeTab}
@@ -1960,8 +1985,32 @@ export function CineStudio({
         brandHints={brainConnected ? brandPack.hints : []}
         brandActive={brandActive}
       />
-      <main className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-5">
-          {activeTab === "direction" ? (
+      </>
+      )}
+      <main className={cinematicTab ? "stage" : "custom-scrollbar min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-5"}>
+          {cinematicTab === "storyboard" ? (
+            <CinematicStoryboard
+              scenes={safeData.scenes}
+              characters={safeData.characters}
+              backgrounds={safeData.backgrounds}
+              generatingTarget={generatingTarget}
+              message={generationMessage}
+              onGenerate={(scene, role) => void generateFrameSlot(scene, role)}
+              onApprove={(scene, role) => mutations.commit((draft) => approveCineFrame(draft, scene.id, role))}
+              onEdit={(scene, role) => void openFrameImageStudio(scene, role, "edit")}
+              onGeneratePending={() => void generatePendingFrames()}
+            />
+          ) : null}
+          {cinematicTab === "output" ? (
+            <CinematicVideo
+              scenes={safeData.scenes}
+              generatingTarget={generatingTarget}
+              message={generationMessage}
+              onGenerate={(scene) => void generateSceneVideo(scene)}
+              onPrepare={(scene) => mutations.prepareVideo(scene.id)}
+            />
+          ) : null}
+          {cinematicTab ? null : activeTab === "direction" ? (
             <div className="mx-auto max-w-7xl" data-cine-direction-panel>
               <DirectionHeaderBar
                 action={
@@ -2145,7 +2194,7 @@ export function CineStudio({
             </div>
           ) : null}
 
-          {activeTab === "script" ? (
+          {!cinematicTab && activeTab === "script" ? (
             <div className="mx-auto grid max-w-6xl gap-0 xl:grid-cols-[1fr_360px] xl:divide-x xl:divide-white/10">
               <CineStudioSection kicker="Paso 2" title="Guion">
                 <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -2250,7 +2299,7 @@ export function CineStudio({
             </div>
           ) : null}
 
-          {activeTab === "cast" ? (
+          {!cinematicTab && activeTab === "cast" ? (
             !isCineTabUnlocked("cast", workflowSnapshot) ? (
               renderLockedTab("cast")
             ) : (
@@ -2326,7 +2375,7 @@ export function CineStudio({
             )
           ) : null}
 
-          {activeTab === "backgrounds" ? (
+          {!cinematicTab && activeTab === "backgrounds" ? (
             !isCineTabUnlocked("backgrounds", workflowSnapshot) ? (
               renderLockedTab("backgrounds")
             ) : (
@@ -2401,7 +2450,7 @@ export function CineStudio({
             )
           ) : null}
 
-          {activeTab === "storyboard" ? (
+          {!cinematicTab && activeTab === "storyboard" ? (
             !isCineTabUnlocked("storyboard", workflowSnapshot) ? (
               renderLockedTab("storyboard")
             ) : (
@@ -2588,7 +2637,7 @@ export function CineStudio({
             )
           ) : null}
 
-          {activeTab === "output" ? (
+          {!cinematicTab && activeTab === "output" ? (
             !isCineTabUnlocked("output", workflowSnapshot) ? (
               renderLockedTab("output")
             ) : (
@@ -2790,5 +2839,6 @@ export function CineStudio({
     </div>
   );
 
+  if (embedded) return shell;
   return <StudioNodePortal>{shell}</StudioNodePortal>;
 }

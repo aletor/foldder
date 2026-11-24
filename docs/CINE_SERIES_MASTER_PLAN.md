@@ -1,6 +1,6 @@
 # Cine Series Studio — plan maestro
 
-Estado: **aprobado con las decisiones del 24 nov 2026**. Fases 1 a 5 implementadas en la rama `cine-series-phase-1`. Fases 6 a 12 sin empezar. Hay además una fase extraordinaria de rediseño de la experiencia, pedida después de la fase 5 y todavía sin instrucciones: no está empezada y no sustituye a la fase 6.
+Estado: **aprobado con las decisiones del 24 nov 2026**. Fases 1 a 5 implementadas en la rama `cine-series-phase-1`. Fases 6 a 12 sin empezar. La fase extraordinaria CINE UX REDESIGN está implementada sobre el nodo real y espera la prueba personal. No sustituye a la fase 6 y no la adelanta.
 La Fase 2 añade la elección al crear un nodo, la conversión a serie y la navegación Universo / Capítulos. No añade llamadas de pago. Un proyecto antiguo sigue abriéndose como producción individual.
 
 Cine deja de orbitar un único guion y pasa a poder alojar un universo audiovisual permanente del que salen muchos capítulos. La producción individual que existe hoy se conserva tal cual.
@@ -11,7 +11,7 @@ No es otro generador de vídeo. Es un estudio de producción: identidad aprobada
 
 ## 1. Cómo usar este documento
 
-Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1 a 5 están hechas. La Fase 6 no empieza sola. El rediseño de la experiencia tampoco empieza hasta recibir instrucciones y referencias visuales.
+Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1 a 5 están hechas. La Fase 6 no empieza sola. El rediseño visual ya está en el estudio de serie; la fase 6 sigue esperando autorización.
 
 Las decisiones de producto están cerradas en la sección 12.
 
@@ -453,7 +453,7 @@ Las fases 1 a 5 están hechas. La Fase 6 (importación inteligente de documentos
 
 La corrección de concurrencia de la fase 4 va en el mismo cierre: un resultado de fotograma o de vídeo escribe solo el plano que lo originó. Si ese fotograma cambió mientras se generaba, el resultado queda como alternativa. Si el plano ya no existe, no se recrea.
 
-Después de la fase 5 se pidió una fase extraordinaria, CINE UX REDESIGN, para reconstruir la interacción sin tocar el motor. No tiene instrucciones todavía y no está empezada.
+Después de la fase 5 se pidió CINE UX REDESIGN. El prototipo V2 quedó aprobado y el estudio de serie ya usa ese lenguaje. El motor, la persistencia y las fases 1 a 5 se conservan. La comprobación personal y el lienzo autenticado siguen pendientes. La fase 6 no ha empezado.
 
 ---
 
@@ -701,4 +701,4 @@ La comprobación del nodo sobre el lienzo autenticado sigue pendiente.
 
 La fase 6 del plan maestro importa documentos de dirección al universo y espera autorización. No está empezada.
 
-La fase extraordinaria CINE UX REDESIGN reconstruirá la interacción y conservará el motor, la persistencia y las pruebas. Espera instrucciones de diseño y referencias visuales. No está empezada.
+La fase extraordinaria CINE UX REDESIGN ya está en el estudio de serie. Conserva el motor, la persistencia y las pruebas de las fases 1 a 5. Espera la prueba personal dentro de Foldder. No adelanta la fase 6.

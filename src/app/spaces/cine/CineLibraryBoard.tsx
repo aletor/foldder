@@ -148,91 +148,86 @@ export function CineLibraryBoard({
         onFiles(event.dataTransfer.files, openId);
       }}
     >
-      <div className="mb-4 flex items-center gap-4">
-        <input
-          aria-label="Buscar"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Buscar"
-          className="w-48 border-0 border-b border-white/15 bg-transparent py-1 text-sm text-white outline-none placeholder:text-white/30"
-        />
-        <button type="button" className="text-[10px] font-black uppercase tracking-[0.1em] text-white/70 hover:text-white" onClick={create}>Nueva ficha</button>
-        {visualKind ? (
-          <button type="button" className="text-[10px] font-black uppercase tracking-[0.1em] text-white/70 hover:text-white" onClick={() => { importTarget.current = null; fileRef.current?.click(); }}>
-            Importar
-          </button>
-        ) : null}
-        <input
-          ref={fileRef}
-          type="file"
-          accept={kind === "voice" ? "audio/*" : "image/*"}
-          multiple
-          className="hidden"
-          aria-label="Importar archivos"
-          onChange={(event) => {
-            onFiles(event.target.files, importTarget.current);
-            event.target.value = "";
-          }}
-        />
+      <div className="head">
+        <h1>{section === "characters" ? "Personajes" : section === "locations" ? "Localizaciones" : section === "props" ? "Atrezo" : section === "voices" ? "Voces" : "Referencias"}</h1>
+        <div className="row">
+          <input aria-label="Buscar" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar" style={{ background: "transparent", border: 0, borderBottom: "1px solid #252525", width: 160 }} />
+          {visualKind ? <button type="button" className="primary" onClick={() => { importTarget.current = null; fileRef.current?.click(); }}>Importar imágenes</button> : <button type="button" className="primary" onClick={create}>Nueva voz</button>}
+          <button type="button" className="ghost" onClick={create}>Crear ficha</button>
+        </div>
       </div>
+      <input ref={fileRef} type="file" accept={kind === "voice" ? "audio/*" : "image/*"} multiple className="is-hidden" aria-label="Importar archivos" onChange={(event) => { onFiles(event.target.files, importTarget.current); event.target.value = ""; }} />
 
-      {selected && visualKind ? (
-        <LibrarySheet
-          data={data}
-          kind={visualKind}
-          card={selected as Visualish}
-          notice={notice}
-          onBack={() => setOpenId(null)}
-          onChange={onChange}
-          onGenerate={onGenerate}
-          onNotice={setNotice}
-          onConfirm={setConfirm}
-          onImport={() => {
-            importTarget.current = selected.id;
-            fileRef.current?.click();
-          }}
-        />
-      ) : selected && kind === "voice" ? (
-        <VoiceSheet
-          data={data}
-          voiceId={selected.id}
-          onBack={() => setOpenId(null)}
-          onChange={onChange}
-          onNotice={setNotice}
-        />
-      ) : items.length ? (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-4">
-          {items.map((item) => {
-            const master = "references" in item || "approvedImageAssetId" in item ? libraryMaster(item as Visualish) : {};
-            const status = "libraryStatus" in item ? item.libraryStatus : undefined;
-            return (
-              <button key={item.id} type="button" data-cine-library-card={item.id} className="text-left" onClick={() => setOpenId(item.id)}>
-                <Still src={master.assetId || ("sampleAssetId" in item ? item.sampleAssetId : undefined)} label={item.name} />
-                <div className="mt-1 flex items-baseline justify-between gap-2">
-                  <span className="truncate text-[12px] font-semibold text-white">{item.name}</span>
-                  <span className="shrink-0 text-[8px] font-black uppercase tracking-[0.08em] text-white/35">{status ? STATUS_LABEL[status] : ""}</span>
-                </div>
-              </button>
-            );
-          })}
+      <div style={{ display: "flex", gap: 16, alignItems: "flex-start" }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          {items.length ? (
+            section === "voices" ? (
+              <div className="voices">
+                {items.map((item) => (
+                  <article key={item.id}>
+                    <img src={displayable("sampleAssetId" in item ? item.sampleAssetId : undefined) || ""} alt="" />
+                    <div>
+                      <strong>{item.name}</strong>
+                      <p>{"language" in item && item.language === "gl" ? "Gallego" : "language" in item ? item.language || "Sin idioma" : ""}</p>
+                    </div>
+                    <button type="button" className="ghost" onClick={() => setOpenId(item.id)}>Abrir</button>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <div className={section === "characters" ? "cast" : section === "locations" ? "places" : "props"}>
+                {items.map((item) => {
+                  const master = "references" in item || "approvedImageAssetId" in item ? libraryMaster(item as Visualish) : {};
+                  const image = displayable(master.assetId || ("sampleAssetId" in item ? item.sampleAssetId : undefined));
+                  const status = "libraryStatus" in item ? STATUS_LABEL[item.libraryStatus || "draft"] : "";
+                  const refs = "references" in item ? (item.references?.length ?? 0) : 0;
+                  if (section === "props") {
+                    return (
+                      <button type="button" key={item.id} data-cine-library-card={item.id} className={openId === item.id ? "prop on" : "prop"} onClick={() => setOpenId(item.id)}>
+                        {image ? <img src={image} alt="" style={{ width: "100%", aspectRatio: "1", objectFit: "cover" }} /> : <span>Sin imagen</span>}
+                        <strong>{item.name}</strong>
+                        <em>{status}</em>
+                      </button>
+                    );
+                  }
+                  return (
+                    <button type="button" key={item.id} data-cine-library-card={item.id} className={openId === item.id ? (section === "characters" ? "portrait on" : "tile on") : (section === "characters" ? "portrait" : "tile")} onClick={() => setOpenId(item.id)}>
+                      {image ? <img src={image} alt="" /> : <span className="bare-face">Sin imagen</span>}
+                      <span><strong>{item.name}</strong><em>{status}{refs ? ` · ${refs} referencias` : ""}</em></span>
+                    </button>
+                  );
+                })}
+              </div>
+            )
+          ) : (
+            <div className="drop" onClick={() => { importTarget.current = null; fileRef.current?.click(); }}>
+              <h2>{visualKind ? "Importar imágenes" : "Importar muestra"}</h2>
+              <p>Suelta archivos aquí. Cada imagen crea un recurso. No se analiza ni se genera nada.</p>
+              <button type="button" className="ghost" onClick={(event) => { event.stopPropagation(); create(); }}>Crear una ficha sin imagen</button>
+            </div>
+          )}
+          {section === "references" && data.universe?.reusableReferences.length ? (
+            <div className="sheet" style={{ marginTop: 16 }}>
+              {data.universe.reusableReferences.map((reference) => (
+                <figure key={reference.id}>
+                  <Still src={reference.assetId} label={reference.note || "Ref"} />
+                  <figcaption>{reference.note || "Fotograma reutilizable"}</figcaption>
+                </figure>
+              ))}
+            </div>
+          ) : null}
         </div>
-      ) : (
-        <p className="py-16 text-center text-[11px] font-black uppercase tracking-[0.14em] text-white/35">{EMPTY_LABEL[section]}</p>
-      )}
-
-      {section === "references" && data.universe?.reusableReferences.length ? (
-        <div className="mt-8">
-          <div className="mb-3 text-[9px] font-black uppercase tracking-[0.12em] text-white/35">Fotogramas</div>
-          <div className="flex gap-3 overflow-x-auto">
-            {data.universe.reusableReferences.map((reference) => (
-              <figure key={reference.id} className="w-28 shrink-0">
-                <Still src={reference.assetId} label={reference.note || "Ref"} />
-                <figcaption className="mt-1 truncate text-[10px] uppercase tracking-[0.06em] text-white/45">{reference.note || "Referencia"}</figcaption>
-              </figure>
-            ))}
-          </div>
-        </div>
-      ) : null}
+        {selected && visualKind ? (
+          <aside className="inspector">
+            <LibrarySheet data={data} kind={visualKind} card={selected as Visualish} notice={notice} onBack={() => setOpenId(null)} onChange={onChange} onGenerate={onGenerate} onNotice={setNotice} onConfirm={setConfirm} onImport={() => { importTarget.current = selected.id; fileRef.current?.click(); }} />
+          </aside>
+        ) : null}
+        {selected && kind === "voice" ? (
+          <aside className="inspector">
+            <VoiceSheet data={data} voiceId={selected.id} onBack={() => setOpenId(null)} onChange={onChange} onNotice={setNotice} />
+          </aside>
+        ) : null}
+      </div>
 
       {notice ? <p className="mt-4 text-[11px] text-amber-200/80">{notice}</p> : null}
       {confirm ? (
