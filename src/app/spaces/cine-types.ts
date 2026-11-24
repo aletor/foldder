@@ -111,6 +111,8 @@ export type CineLibraryReference = {
     chapterId?: string;
     sceneId?: string;
     frameId?: string;
+    characterIds?: string[];
+    locationId?: string;
   };
   createdAt?: string;
 };
@@ -556,6 +558,8 @@ export type CineImageStudioSession = {
   brandStyleImageUrls?: string[];
   returnTab: "reparto" | "fondos" | "storyboard";
   returnSceneId?: string;
+  /** Capítulo que originó la operación. El resultado vuelve aquí aunque el activo haya cambiado. */
+  chapterId?: string;
   /** Si viene informado, el resultado entra en la biblioteca y no pisa la maestra. */
   libraryTarget?: {
     scope: "universe";
@@ -638,6 +642,8 @@ export type CineScene = {
   /** Tramos generados cuando la duración editorial no cabe en un solo clip. */
   videoSegments?: CineVideoPlan[];
   approvals?: CineApprovals;
+  /** El vídeo sigue guardado, pero su fotograma de referencia ya no es el que se aprobó. */
+  videoOutdated?: boolean;
   status:
     | "draft"
     | "ready_to_generate"
@@ -706,6 +712,11 @@ export type CineChapter = {
   id: string;
   order: number;
   title: string;
+  description?: string;
+  /** El guion cambió después del último análisis. No se reanaliza solo. */
+  planningStale?: boolean;
+  /** Planificación anterior, recuperable si un análisis nuevo no encaja. */
+  planArchive?: CineScene[];
   script: {
     text: string;
     sourceName?: string;
@@ -1047,6 +1058,8 @@ function normalizeLibraryReferences(raw: unknown): CineLibraryReference[] | unde
       chapterId: asString(origin.chapterId) || undefined,
       sceneId: asString(origin.sceneId) || undefined,
       frameId: asString(origin.frameId) || undefined,
+      characterIds: asStringArray(origin.characterIds),
+      locationId: asString(origin.locationId) || undefined,
     };
     return [{
       id,
@@ -1056,7 +1069,9 @@ function normalizeLibraryReferences(raw: unknown): CineLibraryReference[] | unde
       note: asString(row.note) || undefined,
       classification: asString(row.classification) || undefined,
       versionId: asString(row.versionId) || undefined,
-      origin: originValue.chapterId || originValue.sceneId || originValue.frameId ? originValue : undefined,
+      origin: originValue.chapterId || originValue.sceneId || originValue.frameId || originValue.locationId || originValue.characterIds.length
+        ? originValue
+        : undefined,
       createdAt: asString(row.createdAt) || undefined,
     }];
   });
@@ -1396,6 +1411,9 @@ function normalizeChapters(raw: unknown): CineChapter[] {
       id: asString(row.id, makeCineId("cine_chapter")),
       order: typeof row.order === "number" ? row.order : index + 1,
       title: asString(row.title, `Capítulo ${index + 1}`),
+      ...(asString(row.description) ? { description: asString(row.description) } : {}),
+      ...(row.planningStale ? { planningStale: true } : {}),
+      ...(Array.isArray(row.planArchive) ? { planArchive: normalizeCineData({ scenes: row.planArchive }).scenes } : {}),
       script: {
         text: asString(script.text),
         sourceName: asString(script.sourceName) || undefined,
@@ -1602,6 +1620,7 @@ export function normalizeCineData(raw: unknown): CineNodeData {
           video: normalizeVideoPlan(scene.video),
           ...(Array.isArray(scene.videoSegments) ? { videoSegments: scene.videoSegments.map((item) => normalizeVideoPlan(item)) } : {}),
           ...(normalizeApprovals(scene.approvals) ? { approvals: normalizeApprovals(scene.approvals) } : {}),
+          ...(scene.videoOutdated ? { videoOutdated: true } : {}),
           status: sceneStatus,
         };
       }).sort((a, b) => a.order - b.order)

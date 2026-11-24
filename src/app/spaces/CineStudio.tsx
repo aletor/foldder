@@ -48,6 +48,7 @@ import {
   CINE_VISUAL_STYLE_LABELS,
   createEmptyCineNodeData,
   makeCineId,
+  readActiveCineChapter,
   type CineAspectRatio,
   type CineBackground,
   type CineCameraMovementType,
@@ -57,6 +58,7 @@ import {
   type CineImageStudioSession,
   type CineLightingStyle,
   type CineMode,
+  type CineAnalysisResult,
   type CineNodeData,
   type CineScene,
   type CineShot,
@@ -104,6 +106,8 @@ import { StudioNodePortal } from "./studio-node/studio-node-architecture";
 import { CineProductionChoice } from "./cine/CineProductionChoice";
 import { CineSeriesStudio } from "./cine/CineSeriesStudio";
 import { chooseCineSeriesProduction, commitCineIndividualProduction, convertCineIndividualToSeries } from "./cine-series-setup";
+import { applyChapterAnalysis, chapterSceneBlocked, commitChapterView, projectChapterStudio } from "./cine-chapters";
+import { saveFrameAsReusableReference } from "./cine-library";
 import { libraryMaster, libraryPromptScope, type LibraryGenerateRequest } from "./cine-library";
 import { geminiGenerateWithServerProgress } from "@/lib/gemini-generate-stream-client";
 import { stableKnowledgeFileUrlFromKey, tryExtractKnowledgeFilesKeyFromUrl } from "@/lib/s3-media-hydrate";
@@ -174,6 +178,11 @@ export type CineStudioProps = {
   libraryFocus?: { section: "characters" | "locations" | "props" | "voices" | "references"; id: string } | null;
   onOpenImageStudio?: (session: Omit<CineImageStudioSession, "nanoNodeId">) => void;
   onCancelProductionChoice?: () => void;
+  embedded?: boolean;
+  chapterId?: string;
+  onCommitAnalysis?: (analysis: CineAnalysisResult) => void;
+  sceneBlocked?: (scene: CineScene) => string | null;
+  onSaveApprovedFrame?: (scene: CineScene, role: CineFrame["role"]) => void;
 };
 
 const aspectRatios: CineAspectRatio[] = ["16:9", "9:16", "1:1", "4:5", "2.39:1"];
@@ -772,7 +781,7 @@ function CineStoryboardHero({ scene }: { scene: CineScene }) {
   return <CineStoryboardFrameImage frame={scene.frames.single} label="Frame único" />;
 }
 
-function useCineMutations(data: CineNodeData, onChange: (next: CineNodeData) => void, nodeId: string, brainConnected?: boolean) {
+function useCineMutations(data: CineNodeData, onChange: (next: CineNodeData) => void, nodeId: string, brainConnected?: boolean, onCommitAnalysis?: (analysis: CineAnalysisResult) => void) {
   const commit = (producer: (draft: CineNodeData) => CineNodeData) => {
     const next = producer(data);
     onChange(updated({ ...next, status: nextStatus(next) }));
@@ -782,12 +791,20 @@ function useCineMutations(data: CineNodeData, onChange: (next: CineNodeData) => 
     commit,
 	    analyze(script: string) {
 	      const analysis = analyzeCineScript(script, { mode: data.visualDirection.mode, visualDirection: data.visualDirection });
+	      if (onCommitAnalysis) {
+	        onCommitAnalysis(analysis);
+	        return;
+	      }
 	      onChange(updated(applyCineAnalysisToData({ ...data, manualScript: script }, analysis)));
 	    },
 	    createStoryboard(script: string) {
 	      const analysis = analyzeCineScript(script, { mode: data.visualDirection.mode, visualDirection: data.visualDirection });
+	      if (onCommitAnalysis) {
+	        onCommitAnalysis(analysis);
+	        return;
+	      }
 	      onChange(updated({ ...applyCineAnalysisToData({ ...data, manualScript: script }, analysis), status: "storyboard_ready" }));
-    },
+	    },
     useConnectedScript(sourceText: string, sourceNodeId?: string) {
       commit((draft) => ({
         ...draft,
@@ -926,6 +943,11 @@ export function CineStudio({
   libraryFocus,
   onOpenImageStudio,
   onCancelProductionChoice,
+  embedded = false,
+  chapterId,
+  onCommitAnalysis,
+  sceneBlocked,
+  onSaveApprovedFrame,
 }: CineStudioProps) {
   const [activeTab, setActiveTab] = useState<CineStudioTab>(initialTab ?? "direction");
   const [promptPreview, setPromptPreview] = useState<{ title: string; prompt: string; negativePrompt?: string; details?: Array<[string, string]> } | null>(null);
@@ -943,9 +965,11 @@ export function CineStudio({
   const [generationMessage, setGenerationMessage] = useState("");
   const [convertOpen, setConvertOpen] = useState(false);
   const staleVideoRecoveryRef = useRef("");
+  const rootRef = useRef(data);
   /** Evita carrera: el padre re-renderiza tras onChange antes de que generatingTarget esté activo. */
   const videoGenerationInFlightRef = useRef<string | null>(null);
   const safeData = data || createEmptyCineNodeData();
+  rootRef.current = safeData;
 
   useEffect(() => {
     if (generatingTarget || videoGenerationInFlightRef.current) return;
@@ -975,7 +999,7 @@ export function CineStudio({
     onChange(updated({ ...next, status: nextStatus(next) }));
     setVideoPrepareSummary("Generación de vídeo interrumpida — puedes reintentar.");
   }, [generatingTarget, onChange, safeData]);
-  const mutations = useCineMutations(safeData, onChange, nodeId, brainConnected);
+  const mutations = useCineMutations(safeData, onChange, nodeId, brainConnected, onCommitAnalysis);
   const script = safeData.manualScript || safeData.sourceScript?.text || sourceScriptText || "";
   const brandActive = Boolean(brainConnected && safeData.visualDirection.useBrain && brandPack.enabled);
   const framesPrepared = safeData.scenes.reduce((count, scene) => count + [scene.frames.single, scene.frames.start, scene.frames.end].filter(Boolean).length, 0);
@@ -1241,6 +1265,7 @@ export function CineStudio({
       brandStyleImageUrls,
       returnTab: "storyboard",
       returnSceneId: scene.id,
+      chapterId,
       mode,
       metadata: {
         generatedFrom: "cine-node",
@@ -1262,7 +1287,7 @@ export function CineStudio({
         createdAt: new Date().toISOString(),
       },
     });
-  }, [brainConnected, brandRefsFor, characterSheetAsset, characterSheetS3Key, locationSheetAsset, locationSheetS3Key, nodeId, onOpenImageStudio, safeData, withBrandPrompt]);
+  }, [brainConnected, brandRefsFor, chapterId, characterSheetAsset, characterSheetS3Key, locationSheetAsset, locationSheetS3Key, nodeId, onOpenImageStudio, safeData, withBrandPrompt]);
 
   const frameSession = useCallback((scene: CineScene, frameRole: CineFrame["role"], mode: "generate" | "edit"): Omit<CineImageStudioSession, "nanoNodeId"> => {
     const frame = scene.frames[frameRole];
@@ -1290,6 +1315,7 @@ export function CineStudio({
       brandStyleImageUrls,
       returnTab: "storyboard",
       returnSceneId: scene.id,
+      chapterId,
       mode,
       metadata: {
         generatedFrom: "cine-node",
@@ -1311,7 +1337,7 @@ export function CineStudio({
         createdAt: new Date().toISOString(),
       },
     };
-  }, [brainConnected, brandRefsFor, characterSheetAsset, characterSheetS3Key, locationSheetAsset, locationSheetS3Key, nodeId, safeData, withBrandPrompt]);
+  }, [brainConnected, brandRefsFor, chapterId, characterSheetAsset, characterSheetS3Key, locationSheetAsset, locationSheetS3Key, nodeId, safeData, withBrandPrompt]);
 
   const characterSheetSession = useCallback((mode: "generate" | "edit"): Omit<CineImageStudioSession, "nanoNodeId"> => {
     const sheet = safeData.continuity?.characterSheet;
@@ -1494,10 +1520,15 @@ export function CineStudio({
   }, [generatingTarget, onChange, patchFrameStatus, safeData]);
 
   const generateFrameSlot = useCallback(async (scene: CineScene, role: CineFrame["role"]) => {
+    const blocked = sceneBlocked?.(scene);
+    if (blocked) {
+      setGenerationMessage(blocked);
+      return;
+    }
     const frame = scene.frames[role];
     if (getEffectiveCineFrameAsset(frame) && !window.confirm("Este frame ya tiene una imagen. Se generará una nueva versión sin borrar el frame aprobado si existe.")) return;
     await generateImageInCine(frameSession(scene, role, "generate"), `frame:${scene.id}:${role}`);
-  }, [frameSession, generateImageInCine]);
+  }, [frameSession, generateImageInCine, sceneBlocked]);
 
   const generateSelectedFrames = useCallback(async () => {
     if (generatingTarget) return;
@@ -1505,21 +1536,26 @@ export function CineStudio({
       const roles = scene.framesMode === "start_end" ? (["start", "end"] as CineFrame["role"][]) : (["single"] as CineFrame["role"][]);
       return roles
         .filter((role) => selectedFrames[`frame:${scene.id}:${role}`])
-        .map((role) => ({ sceneId: scene.id, role }));
+        .map((role) => ({ scene, role }));
     });
-    if (!jobs.length) return;
-    const existingCount = jobs.filter(({ sceneId, role }) => Boolean(getEffectiveCineFrameAsset(safeData.scenes.find((scene) => scene.id === sceneId)?.frames[role]))).length;
+    const runnable = jobs.filter(({ scene }) => !sceneBlocked?.(scene));
+    if (!runnable.length) {
+      const reason = jobs.map(({ scene }) => sceneBlocked?.(scene)).find(Boolean);
+      if (reason) setGenerationMessage(reason);
+      return;
+    }
+    const existingCount = runnable.filter(({ scene, role }) => Boolean(getEffectiveCineFrameAsset(scene.frames[role]))).length;
     if (existingCount > 0 && !window.confirm(`${existingCount} frame(s) ya tienen imagen. Se regenerarán sin borrar aprobados. ¿Continuar?`)) return;
     let workingData = safeData;
-    for (let i = 0; i < jobs.length; i += 1) {
-      const { sceneId, role } = jobs[i]!;
-      const scene = workingData.scenes.find((item) => item.id === sceneId);
+    for (let i = 0; i < runnable.length; i += 1) {
+      const { scene: source, role } = runnable[i]!;
+      const scene = workingData.scenes.find((item) => item.id === source.id);
       if (!scene) continue;
-      setGenerationMessage(`Generando seleccionado ${i + 1}/${jobs.length}...`);
+      setGenerationMessage(`Generando seleccionado ${i + 1}/${runnable.length}...`);
       const next = await generateImageInCine(frameSession(scene, role, "generate"), `frame:${scene.id}:${role}`, workingData);
       if (next) workingData = next;
     }
-  }, [frameSession, generateImageInCine, generatingTarget, safeData, selectedFrames]);
+  }, [frameSession, generateImageInCine, generatingTarget, safeData, sceneBlocked, selectedFrames]);
 
   const prepareAllVideoPlans = useCallback(() => {
     let prepared = 0;
@@ -1693,6 +1729,21 @@ export function CineStudio({
   const runAnalysis = async () => {
     const source = script.trim();
     if (!source || analysisState.status === "running") return;
+    if (onCommitAnalysis) {
+      setAnalysisState({ status: "running", message: analyzerMode === "ai" ? "Analizando con IA..." : "Analizando el capítulo..." });
+      try {
+        const analysis = analyzerMode === "local"
+          ? analyzeCineScript(source, { mode: safeData.visualDirection.mode, visualDirection: safeData.visualDirection })
+          : await analyzeCineScriptWithAI(source, { mode: safeData.visualDirection.mode, visualDirection: safeData.visualDirection });
+        onCommitAnalysis(analysis);
+        setAnalysisState({ status: "done", message: "Planificación del capítulo actualizada." });
+      } catch (error) {
+        console.warn("Cine chapter analysis failed, using local parser:", error);
+        onCommitAnalysis(analyzeCineScript(source, { mode: safeData.visualDirection.mode, visualDirection: safeData.visualDirection }));
+        setAnalysisState({ status: "fallback", message: "La IA no respondió. He usado el parser local." });
+      }
+      return;
+    }
     setAnalysisState({
       status: "running",
       message: analyzerMode === "ai" ? "Analizando con IA..." : "Analizando con parser local...",
@@ -1810,7 +1861,8 @@ export function CineStudio({
     );
   }
 
-  if (safeData.productionMode === "series") {
+  if (!embedded && safeData.productionMode === "series") {
+    const activeChapterId = readActiveCineChapter(safeData)?.id;
     return (
       <StudioNodePortal>
         <CineSeriesStudio
@@ -1819,6 +1871,39 @@ export function CineStudio({
           onClose={onClose}
           onGenerate={onOpenImageStudio ? openLibraryImageStudio : undefined}
           libraryFocus={libraryFocus}
+          chapterWorkspace={activeChapterId ? (
+            <CineStudio
+              key={activeChapterId}
+              embedded
+              chapterId={activeChapterId}
+              nodeId={nodeId}
+              data={projectChapterStudio(safeData, activeChapterId)}
+              onChange={(view) => onChange(commitChapterView(rootRef.current, view, activeChapterId))}
+              onClose={onClose}
+              brainConnected={brainConnected}
+              brandPack={brandPack}
+              sourceScriptText={sourceScriptText}
+              sourceScriptNodeId={sourceScriptNodeId}
+              onOpenImageStudio={onOpenImageStudio}
+              onCommitAnalysis={(analysis) => onChange(applyChapterAnalysis(rootRef.current, activeChapterId, analysis))}
+              sceneBlocked={(scene) => chapterSceneBlocked(rootRef.current, activeChapterId, scene)}
+              onSaveApprovedFrame={(scene, role) => {
+                const frame = scene.frames[role];
+                const assetId = frame?.approvedImageAssetId || frame?.editedImageAssetId || frame?.imageAssetId;
+                if (!assetId || frame?.status !== "approved") return;
+                onChange(saveFrameAsReusableReference(rootRef.current, {
+                  assetId,
+                  s3Key: frame.approvedImageS3Key || frame.editedImageS3Key || frame.imageS3Key,
+                  chapterId: activeChapterId,
+                  sceneId: scene.id,
+                  frameId: frame.id,
+                  characterIds: scene.characters,
+                  locationId: scene.backgroundId,
+                  note: scene.title,
+                }));
+              }}
+            />
+          ) : null}
         />
       </StudioNodePortal>
     );
@@ -1826,7 +1911,9 @@ export function CineStudio({
 
   const shell = (
     <div
-      className="fixed inset-0 z-[100090] flex flex-col bg-[#0b0f14] text-white"
+      className={embedded
+        ? "flex min-h-0 flex-1 flex-col bg-[#0b0f14] text-white"
+        : "fixed inset-0 z-[100090] flex flex-col bg-[#0b0f14] text-white"}
       data-foldder-studio-panel
       data-foldder-studio-flush
       data-foldder-cine-studio
@@ -1835,12 +1922,14 @@ export function CineStudio({
       aria-label="Cine studio"
       style={{ ["--foldder-studio-accent" as string]: "#de323f" }}
     >
+      {embedded ? null : (
       <FoldderStudioHeader
         nodeType="cine"
         nodeLabel="Cine"
         subtitle="Mesa de dirección audiovisual"
         onClose={onClose}
       />
+      )}
       <CineStudioTabBar
         tabs={tabsWithAccess}
         activeTab={activeTab}
@@ -1877,6 +1966,7 @@ export function CineStudio({
                       type="button"
                       data-cine-convert
                       title="Convertir en serie"
+                      hidden={embedded}
                       className="flex h-10 items-center px-3 text-[10px] font-black uppercase tracking-[0.08em] text-white/45 transition hover:bg-white/[0.06] hover:text-white"
                       onClick={() => setConvertOpen(true)}
                     >
@@ -1896,6 +1986,7 @@ export function CineStudio({
                   <DirectionStat label="Luz" value={CINE_LIGHTING_STYLE_LABELS[safeData.visualDirection.lightingStyle]} />
                 </DirectionStatRow>
               </DirectionHeaderBar>
+              {embedded ? <p className="mb-4 text-sm text-white/45">Esta dirección pertenece al universo. Los planos pueden tener una excepción propia.</p> : null}
 
               <DirectionPromptPreview>
                 {buildCineVisualDirectionPrompt(safeData.visualDirection)}
@@ -2200,7 +2291,7 @@ export function CineStudio({
                           {character.wardrobe ? <CineStudioBadge tone="neutral">Vestuario</CineStudioBadge> : null}
                         </div>
                         <div className="mt-3 flex flex-wrap gap-1.5">
-                          <PillButton disabled={Boolean(generatingTarget)} onClick={() => void generateImageInCine(characterSession(character, "generate"), `character:${character.id}`)}><Camera size={13} />{generatingTarget === `character:${character.id}` ? "Generando 2K..." : asset ? "Regenerar" : "Generar"}</PillButton>
+                          <PillButton disabled={Boolean(chapterId) || Boolean(generatingTarget)} onClick={() => void generateImageInCine(characterSession(character, "generate"), `character:${character.id}`)}><Camera size={13} />{generatingTarget === `character:${character.id}` ? "Generando 2K..." : asset ? "Regenerar" : "Generar"}</PillButton>
                           <PillButton disabled={!onOpenImageStudio || !asset} onClick={() => void openCharacterImageStudio(character, "edit")}>Editar</PillButton>
                           <PillButton onClick={() => mutations.patchCharacter(character.id, { isLocked: !character.isLocked })}>{character.isLocked ? <Lock size={13} /> : <Unlock size={13} />}{character.isLocked ? "Bloqueado" : "Bloquear"}</PillButton>
                         </div>
@@ -2274,7 +2365,7 @@ export function CineStudio({
                           {background.textures?.length ? <CineStudioBadge tone="neutral">Texturas</CineStudioBadge> : null}
                         </div>
                         <div className="mt-3 flex flex-wrap gap-1.5">
-                          <PillButton disabled={Boolean(generatingTarget)} onClick={() => void generateImageInCine(backgroundSession(background, "generate"), `background:${background.id}`)}><Camera size={13} />{generatingTarget === `background:${background.id}` ? "Generando 2K..." : asset ? "Regenerar" : "Generar"}</PillButton>
+                          <PillButton disabled={Boolean(chapterId) || Boolean(generatingTarget)} onClick={() => void generateImageInCine(backgroundSession(background, "generate"), `background:${background.id}`)}><Camera size={13} />{generatingTarget === `background:${background.id}` ? "Generando 2K..." : asset ? "Regenerar" : "Generar"}</PillButton>
                           <PillButton disabled={!onOpenImageStudio || !asset} onClick={() => void openBackgroundImageStudio(background, "edit")}>Editar</PillButton>
                           <PillButton onClick={() => mutations.patchBackground(background.id, { isLocked: !background.isLocked })}>{background.isLocked ? <Lock size={13} /> : <Unlock size={13} />}{background.isLocked ? "Bloqueado" : "Bloquear"}</PillButton>
                         </div>
@@ -2429,6 +2520,7 @@ export function CineStudio({
 	                                  <PillButton disabled={!frame?.prompt} onClick={() => frame?.prompt && setPromptPreview({ title: `${scene.title} · ${label}`, prompt: frame.prompt, negativePrompt: frame.negativePrompt, details: [["Dirección", `${CINE_VISUAL_STYLE_LABELS[effectiveDirection.visualStyle]} · ${CINE_COLOR_GRADING_LABELS[effectiveDirection.colorGrading]} · ${CINE_LIGHTING_STYLE_LABELS[effectiveDirection.lightingStyle]}${hasVisualOverride ? " · estilo propio" : ""}`], ["Personajes", characters.map((character) => character.name).join(", ") || "-"], ["Fondo", background?.name || "-"], ["Visual notes", scene.visualNotes || "-"], ["Voice over", scene.voiceOver || "-"], ["Scene kind", scene.sceneKind || "-"], ["Cámara", [CINE_CAMERA_MOVEMENT_LABELS[scene.shot.cameraMovementType ?? "none"], scene.shot.cameraDescription || scene.shot.cameraMovement].filter(Boolean).join(" · ") || "-"], ["On-screen text", scene.onScreenText?.length ? `${scene.onScreenText.join(" / ")} (overlay externo, excluido de la imagen)` : "-"], ["Referencias", getCineFrameReferenceAssetIds(safeData, scene.id).join(", ") || "-"]] })}>Ver prompt</PillButton>
                                   <PillButton disabled={!onOpenImageStudio || !imageSrc} onClick={() => void openFrameImageStudio(scene, role, "edit")}>Editar</PillButton>
                                   <PillButton disabled={!imageSrc} onClick={() => mutations.commit((draft) => approveCineFrame(draft, scene.id, role))}><Check size={13} />Aprobar</PillButton>
+                                  {chapterId && frame?.status === "approved" ? <PillButton onClick={() => onSaveApprovedFrame?.(scene, role)}>Guardar referencia</PillButton> : null}
                                 </div>
                               </div>
                             );

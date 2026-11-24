@@ -492,7 +492,7 @@ export function importDirectionReferences(data: CineNodeData, images: LibraryIma
 /** El fotograma entra en la biblioteca. No cambia ninguna maestra ni los pins. */
 export function saveFrameAsReusableReference(
   data: CineNodeData,
-  frame: { assetId: string; s3Key?: string; chapterId?: string; sceneId?: string; frameId?: string; note?: string },
+  frame: { assetId: string; s3Key?: string; chapterId?: string; sceneId?: string; frameId?: string; note?: string; characterIds?: string[]; locationId?: string },
 ): CineNodeData {
   if (!frame.assetId) return data;
   const universe = ensureUniverse(data);
@@ -510,7 +510,13 @@ export function saveFrameAsReusableReference(
           s3Key: frame.s3Key,
           role: "saved_frame",
           note: frame.note,
-          origin: { chapterId: frame.chapterId, sceneId: frame.sceneId, frameId: frame.frameId },
+          origin: {
+            chapterId: frame.chapterId,
+            sceneId: frame.sceneId,
+            frameId: frame.frameId,
+            characterIds: frame.characterIds,
+            locationId: frame.locationId,
+          },
           createdAt: nowStamp(),
         },
       ],

@@ -5,6 +5,7 @@ import { NodeResizer, NodeProps, useReactFlow, useStore, useUpdateNodeInternals,
 import { shallow } from "zustand/shallow";
 import { defaultDataForCanvasDropNode } from "@/lib/canvas-connect-end-drop";
 import { tryExtractKnowledgeFilesKeyFromUrl } from "@/lib/s3-media-hydrate";
+import { applyImageResultToChapter } from "../cine-chapters";
 import { CineStudio } from "../CineStudio";
 import { useCineBrandKitRuntime } from "./cine-brandkit-client";
 import {
@@ -351,7 +352,10 @@ export const CineNode = memo(function CineNode({ id, data, selected }: NodeProps
           nds.map((node) =>
             node.id === id
               ? (() => {
-                  const next = applyCineImageStudioResult(normalizeCineData(node.data), detail.session!, detail.result!);
+                  const current = normalizeCineData(node.data);
+                  const next = detail.session?.chapterId
+                    ? applyImageResultToChapter(current, detail.session, detail.result!)
+                    : applyCineImageStudioResult(current, detail.session!, detail.result!);
                   const mediaListOutput = buildCineMediaListOutput(next, id);
                   return {
                     ...node,

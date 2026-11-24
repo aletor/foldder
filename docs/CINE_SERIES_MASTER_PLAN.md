@@ -1,6 +1,6 @@
 # Cine Series Studio — plan maestro
 
-Estado: **aprobado con las decisiones del 24 nov 2026**. Fases 1, 2 y 3 implementadas en la rama `cine-series-phase-1`. Fases 4 a 12 sin empezar.
+Estado: **aprobado con las decisiones del 24 nov 2026**. Fases 1, 2, 3 y 4 implementadas en la rama `cine-series-phase-1`. Fases 5 a 12 sin empezar.
 La Fase 2 añade la elección al crear un nodo, la conversión a serie y la navegación Universo / Capítulos. No añade llamadas de pago. Un proyecto antiguo sigue abriéndose como producción individual.
 
 Cine deja de orbitar un único guion y pasa a poder alojar un universo audiovisual permanente del que salen muchos capítulos. La producción individual que existe hoy se conserva tal cual.
@@ -11,7 +11,7 @@ No es otro generador de vídeo. Es un estudio de producción: identidad aprobada
 
 ## 1. Cómo usar este documento
 
-Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1, 2 y 3 están hechas. La Fase 4 no empieza sola.
+Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1, 2, 3 y 4 están hechas. La Fase 5 no empieza sola.
 
 Las decisiones de producto están cerradas en la sección 12.
 
@@ -346,6 +346,8 @@ La biblioteca vive en el universo: personajes, localizaciones, atrezo, voces y r
 
 ### Fase 4 — Capítulos con el pipeline actual
 
+**Hecha** en `cine-series-phase-1`. Detalle en la sección 17.
+
 CRUD de capítulos. Analizar un capítulo (IA o parser local, las rutas de hoy) escribe escenas solo en ese capítulo. Storyboard, aprobar y vídeo operan sobre `chapter.scenes`.
 
 Tres aprobaciones independientes: planificación, fotogramas, vídeo. Regenerar el plano 4 no modifica otros planos ni fichas del universo.
@@ -445,7 +447,7 @@ Aprobadas el 24 nov 2026, con estas modificaciones ya incorporadas al plan:
 
 ## 13. Qué sigue
 
-Las fases 1, 2 y 3 están hechas. La Fase 4 (capítulos como contenedores del pipeline actual, con tres aprobaciones y regeneración de un solo plano) espera autorización expresa. No incluye análisis nuevo ni vídeo nuevo.
+Las fases 1, 2, 3 y 4 están hechas. La Fase 5 (guion literario frente a guion técnico, con PDF y DOCX de texto y una sola llamada de visión confirmada para una imagen de guion) espera autorización expresa. No empieza sola.
 
 ---
 
@@ -542,7 +544,7 @@ Qué hace:
 - Sustituir una maestra aprobada pide confirmación. Una ficha bloqueada no acepta ese cambio ni una regeneración de la maestra. Sí acepta una vista complementaria.
 - Las referencias se clasifican (cuerpo, perfil, planta, luz, etc.). Un personaje puede tener variantes de vestuario. Una localización puede nombrar zonas internas. No hay motor de continuidad espacial.
 - Una voz guarda idioma, descripción, personaje asociado y una muestra importada que se puede reproducir. No hay síntesis.
-- «Guardar referencia» en un fotograma ya visible del capítulo escribe `reusableReferences` con el origen. No toca maestras ni pins. El acceso desde un storyboard episódico queda para la fase 4.
+- «Guardar referencia» en un fotograma ya visible del capítulo escribe `reusableReferences` con el origen. No toca maestras ni pins. Desde la fase 4 el botón está en el storyboard del capítulo, sobre un fotograma aprobado.
 - Eliminar una ficha con planos, pins, voces o atrezo que dependen de ella se rechaza y se nombran esas dependencias.
 - El regreso desde Image Creation abre la ficha de la serie, el recurso y la versión. El resultado se escribe en esa ficha.
 - Si la serie todavía puede volver a individual, los personajes, las localizaciones, la dirección y la continuidad editados en el universo vuelven a la raíz. Atrezo, voces, look y referencias reutilizables siguen impidiendo esa vuelta.
@@ -580,4 +582,66 @@ La comprobación del nodo sobre el lienzo autenticado sigue pendiente.
 
 ### Propuesta de Fase 4
 
-Los capítulos pasan a ser el contenedor del pipeline que ya existe. Analizar escribe escenas solo en el capítulo activo. Storyboard, aprobación y vídeo operan sobre `chapter.scenes`. Hay tres aprobaciones independientes: planificación, fotogramas y vídeo. Regenerar el plano 4 no modifica los demás planos ni las fichas del universo. En individual, analizar sigue reemplazando las escenas de la raíz. No hay una API de análisis nueva. No empieza sin autorización.
+Hecha. El detalle está en la sección 17.
+
+---
+
+## 17. Estado real de la Fase 4
+
+Implementada. Cada capítulo es una producción independiente que usa el universo compartido. Las pruebas no llaman a APIs de pago.
+
+Qué hace:
+
+- Crear, renombrar, describir, duplicar, reordenar y eliminar capítulos. El identificador no depende del orden. Eliminar un capítulo deja el universo y el material de los demás. Duplicar crea escenas nuevas; por defecto copia guion y planificación en borrador, sin aprobaciones ni vídeo. Copiar medios es un botón aparte y tampoco copia aprobaciones.
+- El capítulo activo se conserva en `activeChapterId` y sobrevive a `normalizeCineData`. El rail busca por título.
+- El estudio del capítulo es el pipeline individual ya existente, proyectado sobre el universo: personajes, localizaciones y dirección se leen de ahí. El análisis y la edición escriben solo en ese capítulo. La dirección del universo no se bifurca; un plano puede seguir teniendo su excepción visual.
+- El análisis asocia por nombre, alias y, en localizaciones y atrezo, por la primera palabra larga. Lara del guion es la Lara del universo. Un nombre que no existe queda como mención pendiente. Se puede asociar a mano. No entra en el universo y no se genera solo. Un plano con una mención sin resolver, o con un personaje o localización sin imagen maestra, no llama a generación.
+- Cambiar el texto del guion marca la planificación como desactualizada. No reanaliza solo. Si el capítulo ya tiene fotogramas o vídeo, o el número de escenas cambia, la planificación anterior queda en `planArchive` y se puede recuperar. El fotograma aprobado y el vídeo se conservan; el vídeo queda marcado como desactualizado.
+- Aprobar planificación, fotogramas o vídeo es independiente y se ata a las versiones concretas. Sustituir un fotograma aprobado deja su vídeo y no borra el archivo. Regenerar un plano no regenera fichas del universo.
+- El resultado de Image Creation de un fotograma vuelve al capítulo y al plano que abrieron la sesión, aunque el capítulo activo haya cambiado. La generación dentro del estudio usa el mismo capítulo de origen.
+- Un fotograma aprobado puede guardarse como referencia reutilizable con capítulo, plano, versión, personajes y localización. No sustituye ninguna maestra.
+- `media_list` sigue leyendo personajes, fondos y escenas de la raíz. El trabajo de los capítulos no se escribe en esa lista ni se concatena. Video Editor y Export Multimedia reciben, en esta fase, la producción individual de la raíz de un nodo convertido. Los fotogramas y vídeos de los capítulos no salen todavía por ese cable. La entrega del capítulo activo es la fase 12.
+
+### Criterios de aceptación
+
+| Criterio | Estado |
+|---|---|
+| Crear varios capítulos independientes | Cumplido |
+| Renombrarlos y reordenarlos | Cumplido |
+| Duplicarlos sin colisiones de identificadores | Cumplido |
+| Eliminar un capítulo sin perder recursos compartidos | Cumplido |
+| Conservar el capítulo activo tras normalizar | Cumplido |
+| Editar y conservar guiones independientes | Cumplido |
+| Analizar un capítulo sin modificar los demás | Cumplido |
+| Asociar personajes y localizaciones existentes | Cumplido |
+| Detectar recursos inexistentes sin incorporarlos al universo | Cumplido |
+| Generar fotogramas con el pipeline existente | Cumplido en el modelo, con bloqueo si faltan referencias. La llamada de pago no se ejecutó en las pruebas |
+| Conservar la identidad maestra | Cumplido |
+| Editar y regenerar un plano | Cumplido en el modelo |
+| Mantener versiones anteriores | Cumplido |
+| Aprobar planificación, fotogramas y vídeo por separado | Cumplido |
+| Detectar estados desactualizados sin borrar material aprobado | Cumplido |
+| Devolver Image Creation y vídeo al capítulo de origen | Cumplido para Image Creation mediante `session.chapterId`. El vídeo del estudio vuelve por el cierre del capítulo que inició la generación |
+| Guardar fotogramas como referencias reutilizables | Cumplido |
+| Estabilidad de `media_list` | Cumplido: sigue saliendo de la raíz |
+| El modo individual sigue intacto | Cumplido |
+| Regresión de las fases anteriores | Cumplido: 62 pruebas de Cine |
+| Ver varios capítulos en el navegador | Cumplido en una vista de serie con dos capítulos, rail, estado y cambio de capítulo |
+| Arrastrar el nodo al lienzo autenticado y comprobar que permanece visible | Pendiente. Sigue en el plan de pruebas. No se da por hecho |
+
+### Límites de esta fase
+
+No hay ingesta de PDF, DOCX ni imagen de guion, contrato avanzado de guion técnico, motor de continuidad, animatic, segmentación de vídeo, síntesis de voz ni entrega episódica. Las menciones se resuelven por nombre; una mención ambigua o dudosa llega en la fase 5. Una generación de fotograma dentro del mismo capítulo, si el usuario edita otra escena de ese capítulo mientras espera, puede publicar la vista con la que empezó la generación. El resultado de Image Creation no tiene ese límite: fusiona solo el plano de origen sobre el capítulo de origen.
+
+La comprobación del nodo sobre el lienzo autenticado sigue pendiente.
+
+### Propuesta de Fase 5
+
+Distinguir guion literario y guion técnico sin una ruta de pago nueva para el texto.
+
+- Texto pegado, PDF con capa de texto y DOCX se leen en local. No hay modelo para extraer ese texto.
+- Una imagen de guion es una sola llamada de visión, con el botón y la confirmación de wallet que ya existen. Si falla, se muestra el error y no se repite.
+- El guion técnico conserva número de plano, orden, duración, encuadre, movimiento, acción, diálogo y notas. Un campo ilegible queda incompleto. No se inventa.
+- El guion literario sigue planificándose con el motor actual.
+- Cada mención queda resuelta, dudosa o ausente. Crear el recurso ausente es un botón del usuario, no un efecto del análisis.
+- No empieza sin autorización expresa. No incluye continuidad, animatic ni entrega a Video Editor.
