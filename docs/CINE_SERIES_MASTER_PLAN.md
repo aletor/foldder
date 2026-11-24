@@ -1,0 +1,485 @@
+# Cine Series Studio — plan maestro
+
+Estado: **aprobado con las decisiones del 24 nov 2026**. Fase 1 implementada en la rama `cine-series-phase-1`. Fases 2 a 12 sin empezar.
+La Fase 1 no cambia la interfaz ni añade llamadas de pago. Un proyecto antiguo sigue abriéndose como producción individual.
+
+Cine deja de orbitar un único guion y pasa a poder alojar un universo audiovisual permanente del que salen muchos capítulos. La producción individual que existe hoy se conserva tal cual.
+
+No es otro generador de vídeo. Es un estudio de producción: identidad aprobada primero, planificación después, fotogramas estáticos antes que movimiento, y el montaje fuera de Cine.
+
+---
+
+## 1. Cómo usar este documento
+
+Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. La Fase 1 ya está autorizada y hecha. La Fase 2 no empieza sola.
+
+Las decisiones de producto están cerradas en la sección 12.
+
+Política de APIs de pago (`.cursor/rules/no-paid-api-calls-without-warning.mdc`, `src/lib/paid-api-policy.ts`): ninguna fase añade rutas de pago, lotes, reintentos ni auto-triggers sin decirlo en la fase y sin gesto explícito del usuario más confirmación de wallet.
+
+---
+
+## 2. Qué es Cine hoy
+
+Cine es el studio de preproducción del lienzo. Tipo de nodo `cine`. Chrome `cinematic`. Acento `#de323f`. Atajo `c`.
+
+Convierte un guion en dirección, reparto, fondos, escenas, fotogramas, plan de vídeo y una `media_list`.
+
+### Piezas
+
+| Pieza | Responsabilidad |
+|---|---|
+| `src/app/spaces/cine/CineNode.tsx` | Nodo en el lienzo, preview, dock, companion de Image Creation |
+| `src/app/spaces/CineStudio.tsx` | Studio a pantalla completa, seis pestañas |
+| `src/app/spaces/cine-types.ts` | Modelo y `normalizeCineData` |
+| `src/app/spaces/cine-engine.ts` | Parser local, prompts, análisis, continuidad, `media_list`, plan de vídeo |
+| `src/app/spaces/cine/cine-brandkit.ts` | BrandKit → bloque de análisis y estilo |
+| `src/app/spaces/cine/cine-studio-workflow.ts` | Pestañas bloqueadas hasta guion y análisis |
+| `src/app/spaces/cine/CineStudioChrome.tsx` | Flush Chrome del studio |
+| `src/app/spaces/cine/cine-nano-open-pending.ts` | Ida y vuelta con Image Creation |
+| `src/app/spaces/CineCameraMotionIcon.tsx` | Selector de movimiento de cámara |
+| `src/app/api/spaces/cine/analyze/route.ts` | Análisis de guion, GPT-4o, una llamada de pago |
+| `src/app/spaces/media-list-output.ts` | Contrato `media_list` |
+| `src/app/spaces/media-list-consumers.ts` | Lectura por Export Multimedia y Video Editor |
+
+Registro: `nodeRegistry.ts` (`prompt`, `text`, `brain` → `media_list`). Montaje: `spaces-react-flow-config.tsx`.
+
+### Modelo actual
+
+Un nodo = un guion = una dirección = un reparto = unos fondos = una lista plana de escenas.
+
+`CineNodeData` guarda `manualScript`, `sourceScript`, `mode`, `status`, `visualDirection`, `characters[]`, `backgrounds[]`, `scenes[]`, `continuity`, `mediaListOutputConfig`.
+
+Cada escena tiene un plano (`shot`), `framesMode` `single` | `start_end`, y como mucho tres fotogramas: único, inicio, final. El plan de vídeo vive en `scene.video`.
+
+La identidad visual de un recurso es una cadena de un solo sitio: generado → editado → aprobado, más S3. No hay historial de versiones. `isLocked` existe en personaje y fondo, pero solo entra en el prompt como texto; no impide regenerar ni fija qué imagen manda.
+
+### Pipeline actual
+
+1. Dirección visual (modo de pieza, ratio, estilo, grading, luz, notas, BrandKit on/off).
+2. Guion manual o cableado (Prompt, Text, Notes, Writer, Guionista).
+3. Análisis: IA (`/api/spaces/cine/analyze`) o parser local. Si la IA falla, el studio usa el parser local y lo dice. Eso no es una segunda llamada de pago.
+4. Reparto y fondos, con hoja de continuidad opcional.
+5. Storyboard: prompts, generación 2K (`/api/gemini/generate-stream`, modelo `flash31`), edición en Image Creation, aprobar fotograma.
+6. Vídeo por escena (`/api/gemini/video`, Veo 3.1, 1080p, sin audio).
+7. Salida `media_list` hacia Export Multimedia y Video Editor.
+
+El análisis IA **siempre crea** personajes y fondos nuevos. No conoce una biblioteca previa. Fuerza `framesMode: "single"`. El enriquecimiento narrativo de fondos (`enrichBackgroundsAndScenes`) puede inventar localizaciones a partir del texto.
+
+### Integraciones que hay que conservar
+
+- Guionista / Writer / Notes / Prompt → texto de guion por handle.
+- BrandKit por handle `brain` (`useCineBrandKitRuntime`). El guion y la dirección explícita ganan si hay conflicto. El logo solo entra en modos comerciales o si la escena lo pide.
+- Image Creation companion (`companionFor: "cine-node"`), eventos `foldder-open-nano-studio-from-cine` y `foldder-open-cine-studio`.
+- Gemini imagen 2K y Veo, con preflight de wallet (`installAiFetchOverlay` → `runWalletFetchPreflight`).
+- `media_list` leída por `readMediaListFromNode`. Video Editor ordena por `sceneOrder` y, si una escena ya tiene vídeo, no mete también sus fotogramas.
+- Inventario de proyecto (`project-media-inventory.ts`) recoge frames de Cine.
+
+### Límites reales del proveedor (no negociables en el plan)
+
+- Imagen: el ratio `2.39:1` se normaliza a `21:9` (`normalizeGeminiImageAspectRatio`). Máximo 4 referencias por generación en el cliente de Cine.
+- Vídeo: Cine pide 1080p. La ruta Veo **obliga a 8 s** en 1080p y 4K. En 720p admite 4 / 6 / 8. El aspecto de vídeo solo distingue `9:16` y el resto cae a `16:9` (`1:1` que Cine envía hoy no sobrevive en la ruta).
+- Veo no combina `referenceImages` con first/last frame. Cine ya deja las referencias extra a 0 cuando hay fotograma (`CINE_GEMINI_VIDEO_EXTRA_REFERENCE_IMAGES = 0`).
+- Cine pide `audio: false`. La ruta ignora audio aunque se pidiera. La voz no se genera dentro de Cine.
+- No hay importación de PDF, DOCX ni imagen de guion en Cine. PDF Scan del producto extrae layout para Designer, no un guion técnico.
+- No hay atrezo, voces, música, ambientes, cabecera ni cierre como entidades.
+- No hay capítulos. El estado de producción es del nodo entero.
+- Una generación de imagen o de vídeo a la vez. No hay lote.
+
+---
+
+## 3. Qué se reutiliza tal cual
+
+Estas piezas no se reescriben. Como mucho reciben un ámbito (capítulo o universo) en fases posteriores.
+
+- Shell del nodo: `StudioCanvasNodeShell`, handles, dock, preview, aspect lock, resizer, presign S3.
+- Apertura de studio y portal (`useStudioNodeController`, `StudioNodePortal`).
+- Flush Chrome y componentes de `CineStudioChrome.tsx`.
+- Dirección visual y `buildCineVisualDirectionPrompt`. En serie, la dirección del universo es la misma estructura `CineVisualDirection`.
+- Hojas de continuidad de reparto y localizaciones, prompts y negativos incluidos.
+- Builders de prompt de personaje, fondo, fotograma y vídeo.
+- Selectores de plano y de movimiento de cámara.
+- `getEffective*` (aprobado > editado > generado). Siguen siendo la lectura de “qué asset manda”.
+- Ida y vuelta con Image Creation, incluida la sesión con `kind`, `returnTab` y metadata.
+- BrandKit: `mergeCineBrandStylePrompt`, `shouldIncludeCineBrandLogo`, `appendCineBrandStyleImages`.
+- Wallet preflight, reserva, captura y liberación. Sin reintento automático.
+- Parser local como vía gratuita cuando el usuario la elige o cuando la IA no responde.
+- Contrato `media_list` y el consumidor del Video Editor. Serie añade campos; no cambia el `kind`.
+- Producción individual: las seis pestañas y el flujo actual siguen siendo el modo por defecto.
+
+---
+
+## 4. Qué tiene que evolucionar
+
+| Hoy | Hacia dónde | Por qué |
+|---|---|---|
+| Un guion y una lista de escenas en la raíz del nodo | Esas mismas estructuras viven dentro de un capítulo cuando el modo es serie | El universo no puede resetearse al analizar el capítulo 12 |
+| `characters[]` y `backgrounds[]` del nodo | Biblioteca del universo, referenciada por id desde cada capítulo | Reutilizar sin regenerar |
+| Análisis que siempre crea entidades | Resolución contra la biblioteca: coincidencia, duda, o “no existe” | “No generar sin autorización” |
+| `framesMode` solo único o inicio+fin | La IA propone fotogramas de control; el usuario los acepta | La acción larga no cabe en dos fotos, pero Veo solo come inicio y fin |
+| `isLocked` cosmético | Bloqueo que impide regenerar la identidad maestra y fija las refs | Continuidad de 100 capítulos |
+| Un asset efectivo, sin historial | Versiones append-only; la maestra aprobada no se pisa sola | “Una imagen nueva no sustituye la identidad” |
+| Estado global del nodo | Estado por capítulo, más un estado de universo (biblioteca lista o no) | Capítulos en paralelo, en distinto punto |
+| `media_list` plana | Misma lista, con `chapterId` / `chapterOrder` y grupos por capítulo | El editor monta en orden de capítulo |
+| Pestañas lineales Dirección → … → Salida | En serie: universo (se configura una vez) y capítulo (el flujo de 5 pasos) | El storyboard es el centro de cada capítulo, no una pestaña más del nodo |
+| Prompt de análisis único | Dos contratos: literario (la IA planifica) y técnico (la IA obedece el desglose) | Un guion de rodaje no se puede “reinterpretar” |
+| Una generación cada vez | Lote explícito, secuencial, con techo de coste confirmado y parada en el primer fallo | 100 vídeos no se disparan en un `useEffect` |
+| Duración de escena mandada al modelo y luego aplastada a 8 s | La duración editorial se queda en el plano. La generación se adapta aparte | No reescribir el guion para caber en Veo |
+
+`normalizeCineData` es el único sitio por el que pasa todo proyecto guardado. Cualquier campo nuevo entra ahí con default. Un proyecto viejo sin el campo nuevo debe abrir igual que hoy.
+
+---
+
+## 5. Funcionalidades nuevas imprescindibles
+
+Imprescindible significa: sin esto no se cumple el objetivo de serie. Lo demás queda fuera de este plan.
+
+1. **Modo de producción** `single` | `series` en el nodo. Default `single`. Cambiar a serie es un gesto explícito, reversible solo si no hay capítulos (decisión 12.1).
+2. **Universo**: dirección artística (la `visualDirection` actual), personajes, localizaciones, atrezo, voces, identidad gráfica, referencias de luz / foto / animación.
+3. **Ficha de recurso**: varias imágenes de referencia, descripción, versiones, estado (borrador / generado / aprobado / bloqueado). Alta por IA o por archivo del usuario.
+4. **Capítulo**: título, guion, duración objetivo, tipo de guion (literario | técnico), escenas, storyboard, vídeos, locuciones planificadas, notas de posproducción, estado, versiones aprobadas. N capítulos, sin tope de producto artificial en 20.
+5. **Ingesta de guion**: texto (ya), PDF, DOCX, imagen. El resultado de la ingesta es texto (y, si el documento ya trae desglose, estructura). No es un layout de Designer.
+6. **Resolución de entidades**: cada mención se une a un id del universo, queda en duda, o queda como “sin recurso”. Crear el recurso nuevo exige confirmación. Lista de no resueltos visible antes de generar una sola imagen.
+7. **Storyboard automático** desde el guion del capítulo, usando solo refs aprobadas (y bloqueadas si existen).
+8. **Selección de referencias por plano**: un subconjunto pequeño y justificado (personajes en plano, localización del plano, atrezo citado, hoja de continuidad si está activa). Nunca “todas las imágenes del universo”.
+9. **Fotogramas de control**: además de inicio y fin, puntos intermedios cuando la acción cambia de posición, luz o encuadre. La IA los propone; el usuario puede quitar o añadir. El vídeo sigue generándose de tramo en tramo (inicio→control, control→fin) porque el modelo no acepta N fotogramas en una sola llamada.
+10. **Corrección por lenguaje natural** de un fotograma: reutiliza el camino de edición ya existente (prompt + Image Creation o regeneración 2K), con la imagen actual como fuente. No es un chat nuevo.
+11. **Exportación del storyboard** para aprobación externa: secuencia de imágenes + pie de plano (nº, duración, acción, cámara). PDF o ZIP. Sin llamada de generación.
+12. **Generación de vídeo por plano, por selección, por capítulo y por lote de capítulos**, secuencial, con confirmación de wallet del lote entero y parada en el primer error.
+13. **Duración editorial intacta.** Si el plano dura 20 s y el modelo entrega clips de 8 s, el plan guarda N segmentos con la duración real de cada uno. No se reescribe `durationSeconds` del plano.
+14. **Voces del universo** (identidad: nombre, descripción, muestra o nota). Por capítulo, un plan de locución por bloque (texto, voz asignada, duración estimada, si cabe en el plano). Cine no sintetiza la voz en este plan (decisión 12.4).
+15. **Paquete de posproducción por capítulo**: rótulos, logos, música, ambientes, cabecera, cierre, como indicaciones y, cuando existan, como ítems `media_list` separados. No se queman en el fotograma ni en el vídeo (esto ya es regla de Cine y se mantiene).
+16. **Salida cronológica**: `media_list` ordenada por capítulo y, dentro, por plano. Video Editor no se modifica en su montaje más allá de respetar el orden nuevo.
+
+---
+
+## 6. Qué no se construye dentro de Cine
+
+Para no duplicar nodos que ya existen:
+
+- Montaje, mezcla, subtítulos y render final: Video Editor.
+- Diseño de piezas gráficas complejas, cartelería, cabecera animada como composición: Designer. Cine solo guarda la referencia aprobada y la marca como overlay.
+- Redacción del guion: Guionista y Writer. Cine importa el resultado.
+- Identidad de marca viva (voz de marca, paleta, logo maestro): BrandKit. El universo de serie **puede citar** BrandKit; no lo copia ni lo sustituye.
+- DAW, biblioteca musical con licencia, síntesis de voz, foley grabado: fuera. Cine planifica y ordena; no produce la pista.
+- Un segundo generador de vídeo al margen de `/api/gemini/video`.
+- Reconstrucción del nodo, del chrome, ni de `media_list`.
+
+---
+
+## 7. Modelo de datos propuesto
+
+Aditivo. `normalizeCineData` rellena lo que falte. Un JSON viejo sigue siendo un Cine individual.
+
+```text
+CineNodeData
+  productionMode: "single" | "series"     // ausente => "single"
+  // En "single", characters, backgrounds, scenes, manualScript,
+  // visualDirection, continuity y status significan lo de hoy.
+  universe?: CineUniverse                 // solo se escribe al pasar a serie
+  chapters?: CineChapter[]                // solo en serie
+  activeChapterId?: string
+
+CineUniverse
+  visualDirection: CineVisualDirection    // misma forma que hoy
+  characters: CineLibraryCharacter[]      // extiende CineCharacter
+  locations: CineLibraryLocation[]        // extiende CineBackground
+  props: CineLibraryProp[]
+  voices: CineLibraryVoice[]
+  graphicIdentity?: { logoAssetId?, lowerThirdNotes?, titleCardNotes? }
+  lookRefs: CineLibraryLookRef[]          // luz, foto, animación
+  continuity: CineContinuitySettings      // hojas, ya existentes
+
+CineLibraryAsset (base de personaje, localización, atrezo, look)
+  id, name, description, visualPrompt, negativePrompt
+  references: { id, assetId, s3Key, role, note }[]   // varias
+  versions: { id, assetId, s3Key, source: "generate"|"edit"|"import", createdAt }[]
+  // La cadena actual generated/edited/approved se conserva
+  // como espejo del asset efectivo, para no romper getEffective*.
+  status: "draft" | "generated" | "approved" | "locked"
+  isLocked: boolean
+
+CineChapter
+  id, order, title
+  script: { text, sourceName?, sourceKind: "text"|"pdf"|"docx"|"image"|"connected" }
+  scriptMode: "literary" | "technical"
+  targetDurationSeconds?: number
+  status: mismos estados de producción que hoy tiene la escena, a nivel capítulo
+  scenes: CineScene[]                     // misma escena, con campos extra
+  voiceTracks: { id, voiceId?, text, sceneId?, startHint?, durationSeconds? }[]
+  postNotes: { id, kind, text, sceneId? }[]
+  unresolvedMentions: { kind, name, sceneIds[] }[]
+
+CineScene (campos nuevos, opcionales)
+  propIds?: string[]
+  voiceId?: string
+  frames.controls?: CineFrame[]           // puntos intermedios, ordenados
+  videoSegments?: CineVideoPlan[]         // un tramo por pareja de fotogramas
+```
+
+Reglas de lectura:
+
+- Modo `single`: se ignoran `universe` y `chapters`. Cero migración silenciosa al abrir.
+- Pasar a serie copia dirección, personajes y fondos actuales al universo, y el guion + escenas actuales al capítulo 1. Es una acción con confirmación, no un efecto al cargar.
+- `buildCineMediaListOutput` sigue leyendo la producción de la raíz (personajes, fondos, escenas del nodo). Así los proyectos actuales no cambian de lista. El alcance de serie (`active_chapter` por defecto, `selected_chapters`, `series`) ya se puede guardar, y se aplicará cuando los capítulos pasen a ser la fuente de la lista. En ese momento cada ítem llevará `chapterId`, `chapterOrder` y `chapterTitle`, y los ids de serie incluirán el capítulo para no chocar con los ids actuales (`cine_frame_${sceneId}_${role}`, `cine_video_${sceneId}`).
+- La identidad maestra de un personaje es el asset **aprobado y, si existe, bloqueado**. Aplicar el resultado de una generación de fotograma sigue escribiendo en la escena, nunca en la ficha del universo, salvo que el usuario esté generando explícitamente “en la ficha”.
+
+`CineImageStudioSession.kind` suma, cuando haga falta, `prop` y `look_ref`. Los kinds actuales no cambian.
+
+---
+
+## 8. Riesgos de compatibilidad
+
+| Riesgo | Qué lo protege |
+|---|---|
+| Proyectos guardados sin `productionMode` | Default `single` en `normalizeCineData`. Tests de fixture con un nodo real antiguo |
+| `value` / `media_list` ya cableados a un editor | En `single`, el builder actual no cambia de forma. En serie, solo añade metadata |
+| Companion Image Creation buscando `characterId` / `sceneId` | Sesiones viejas siguen aplicando por los mismos ids |
+| `applyCineImageStudioResult` desconoce kinds nuevos | Kinds desconocidos hacen `return data`, como hoy el fallback |
+| Hojas de continuidad y flags `useCharacterSheetForFrames` | Siguen en `continuity`; en serie cuelgan del universo |
+| Análisis IA pisa personajes al re-analizar | En serie el análisis escribe en el capítulo y en `unresolvedMentions`, no reemplaza la biblioteca. En `single` el reemplazo actual se mantiene |
+| Veo aplasta duración y aspecto | El plano guarda la duración editorial. El segmento guarda la duración generada. Aviso visible si difieren |
+| Lote que reintenta solo | Prohibido. Un fallo para el lote, muestra el plano, el usuario pulsa Reintentar (otra reserva) |
+| Ingesta PDF que dispara visión de pago al soltar archivo | La extracción de texto de PDF con capa de texto es local. OCR o visión de una imagen de guion es pago y pide confirmación |
+| BrandKit + universo diciendo cosas distintas | Misma regla de hoy: guion y dirección explícita ganan. BrandKit condiciona |
+| Tests de `cine-engine.test.ts`, `media-list-consumers`, inventario | La fase de modelo los extiende antes de tocar UI |
+| Tamaño del nodo en el documento del proyecto | Universo con decenas de refs. Guardar ids y S3 keys, no binarios. Límite de refs por ficha (decisión 12.6) |
+
+No hay migración masiva de base de datos. El nodo es JSON dentro del space, como ahora.
+
+---
+
+## 9. Organización de Cine Studio
+
+### Al crear el nodo
+
+Un nodo nuevo pregunta, antes de entrar al studio, si la producción es **individual** o **en serie**. No hace falta crear una individual para convertirla después. Los proyectos ya guardados no ven esa pregunta: abren como hasta ahora.
+
+En una individual existente, Dirección conserva la acción secundaria **“Convertir en serie”**. Explica que el reparto y los fondos pasan a la biblioteca y que este guion será el capítulo 1.
+
+### Modo individual
+
+Igual que hoy: Dirección, Guion, Reparto, Fondos, Storyboard, Salida. Misma barra de workflow. Ningún rail de capítulos.
+
+### Modo serie
+
+Dos zonas, no doce pestañas.
+
+**Universo** (se configura una vez, se reabre para aprobar o bloquear):
+
+- Dirección — el panel actual.
+- Biblioteca — una sola superficie con filtro: Personajes, Localizaciones, Atrezo, Voces, Look. Misma card de asset que hoy (imagen grande, estado, generar, editar, aprobar, bloquear). Voces no tienen “generar imagen”; tienen nombre, descripción y muestra importada.
+- Hojas de continuidad — las de hoy, colgando de Personajes y Localizaciones, no una sección nueva.
+
+**Capítulo** (el trabajo diario):
+
+Cabecera: capítulo activo, estado, duración, tipo de guion. Lista de capítulos en un rail estrecho (añadir, reordenar, importar uno o varios).
+
+Dentro del capítulo, seis pasos y nada más. El paso en el que estás ocupa la pantalla. Los otros son una tira, no un segundo sistema de tabs paralelo al universo.
+
+1. **Guion** — adjuntar o pegar. Selector literario / técnico. Lista de menciones: resueltas, dudosas, sin recurso. Confirmar altas antes de seguir.
+2. **Storyboard** — centro. Rejilla de planos con fotogramas. La dirección de cámara, el override y los detalles viven donde ya viven (debajo de la imagen, en detalles). Aquí aparecen los fotogramas de control propuestos.
+3. **Aprobación** — tres estados distintos, visibles por separado: planificación, fotogramas y vídeo. La rejilla de fotogramas se filtra a “pendiente”. Corregir en lenguaje natural, regenerar, editar en Image Creation, aprobar, bloquear. En un fotograma aprobado: **“Guardar como referencia reutilizable”** (entra en la biblioteca sin pisar la maestra). Exportar storyboard en PDF compacto, PDF de un plano por página, o ZIP.
+4. **Animatic** — reproduce los fotogramas en orden, con la duración editorial de cada plano. Si hay locuciones importadas, suenan en su sitio. Sirve para juzgar ritmo antes de gastar créditos en vídeo. No es un timeline: no se corta, no se mezcla, no se renderiza.
+5. **Vídeo** — la salida actual, más selección, capítulo y lote. La duración editorial queda a un lado; la del clip generado, al otro. Se puede parar la cola y reanudarla. Lo ya aprobado no se regenera al reanudar.
+6. **Entrega** — por defecto sale el capítulo activo. Se puede cambiar a capítulos seleccionados o a la serie completa, y filtrar aprobados, storyboard, vídeos o paquete completo. Las locuciones importadas viajan con su posición temporal. El cable a Video Editor sigue siendo el de hoy; el studio no abre el editor.
+
+El usuario que ya aprobó el universo no vuelve a ver fichas de personaje para hacer el capítulo 14. Las ve solo si una mención no resuelve.
+
+Complejidad que no se muestra hasta que hace falta: segmentos de vídeo, ids, negative prompts, metadata de `media_list`, hojas técnicas del prompt. Siguen en “Ver prompt” / “Ver detalles”, como ahora.
+
+### Lienzo
+
+El nodo sigue siendo uno. En serie, el dock enseña: “Serie · N capítulos · M aprobados”, y la preview sigue siendo el último fotograma efectivo del capítulo activo. No se crea un nodo por capítulo.
+
+---
+
+## 10. Fases
+
+Cada fase es entregable, verificable y no deja el modo individual peor de lo que está. Ninguna fase a partir de la 2 empieza sin autorización expresa.
+
+Los requisitos añadidos el 24 nov 2026 están repartidos así:
+
+| Requisito | Fase |
+|---|---|
+| Elegir individual o serie al crear el nodo, y poder convertir una individual | 2 |
+| Importar un documento de universo, clasificarlo y aprobarlo antes de incorporarlo | 6 |
+| Estado inicial y final del plano, y continuidad con el plano anterior | 7 |
+| Fotogramas de otros planos o capítulos como referencia, y “Guardar como referencia reutilizable” | 3 (guardar) y 7 (usar en el plano) |
+| Historial de versiones, recuperar una versión, pins por capítulo | 1 (datos) y 3 (uso en fichas y fotogramas) |
+| Aprobación distinta de planificación, fotogramas y vídeo | 4 |
+| Regenerar un plano no toca el resto ni el universo | 4, y se mantiene en 9 |
+| Animatic con duración editorial y locución importada | 8 |
+| Importar audio, asociar voz y locución, duración real, enviar al editor | 10 |
+| Síntesis de voz | fuera de estas fases; la ficha de voz queda preparada para engancharla después |
+| Salida por capítulo activo, selección o serie, con filtros | 12 |
+| Duración editorial separada del clip, segmentos, vídeo desde un solo fotograma | 9 |
+| PDF compacto, PDF detallado y ZIP del storyboard | 11 |
+| Parar y reanudar un lote sin regenerar lo aprobado | 9 |
+| Caso Lara, Brais y Xosé | prueba de aceptación, sección 11. No gasta créditos sin autorización |
+
+### Fase 0 — Este documento
+
+Cerrado. El archivo vive en `docs/CINE_SERIES_MASTER_PLAN.md`.
+
+### Fase 1 — Modelo y compatibilidad, sin UI nueva
+
+**Hecha** en `cine-series-phase-1`. Detalle en la sección 14.
+
+Tipos, `normalizeCineData`, `readCineProductionMode`, `readActiveCineChapter`. Sin pestañas nuevas y sin fetch.
+
+### Fase 2 — Crear en individual o en serie, y cáscara de navegación
+
+Al soltar un nodo Cine nuevo, el usuario elige producción individual o serie. La elección escribe `productionMode` y, si es serie, un universo vacío y cero capítulos. Convertir una individual existente copia dirección, reparto y fondos al universo y el guion con sus escenas al capítulo 1, con confirmación. Cancelar no escribe. Un proyecto antiguo no muestra el selector.
+
+Navegación Universo / Capítulo solo si `productionMode` es `series`. El modo individual se ve como hoy.
+
+Sin llamadas de pago.
+
+### Fase 3 — Biblioteca, versiones y referencias reutilizables
+
+Fichas con varias referencias, historial, aprobar, bloquear y recuperar una versión anterior. Alta manual e importación de imagen, sin modelo. Atrezo y look usan la misma card. Generar la ficha reutiliza la generación 2K actual; el resultado cae en la ficha, no en una escena.
+
+“Guardar como referencia reutilizable” en un fotograma aprobado escribe en `universe.reusableReferences` con el origen (capítulo, plano, fotograma). No cambia la referencia maestra ni los pins de otros capítulos.
+
+Bloquear impide regenerar esa ficha. Desbloquear es explícito.
+
+### Fase 4 — Capítulos con el pipeline actual
+
+CRUD de capítulos. Analizar un capítulo (IA o parser local, las rutas de hoy) escribe escenas solo en ese capítulo. Storyboard, aprobar y vídeo operan sobre `chapter.scenes`.
+
+Tres aprobaciones independientes: planificación, fotogramas, vídeo. Regenerar el plano 4 no modifica otros planos ni fichas del universo.
+
+En individual, analizar sigue reemplazando las escenas del nodo.
+
+### Fase 5 — Guion literario y guion técnico
+
+Texto, PDF con capa de texto y DOCX sin modelo. Una imagen de guion es una llamada de visión, confirmada, y si falla no se repite. El técnico conserva número de planos, orden, duración, encuadre, movimiento, acción, diálogo y notas. Si no puede leer un campo, lo marca incompleto. El literario planifica como hoy.
+
+Las menciones se resuelven contra la biblioteca: resuelta, dudosa o ausente. Crear el recurso ausente es un botón, no un efecto del análisis.
+
+### Fase 6 — Importación inteligente del universo
+
+Adjuntar un PDF, una hoja de personajes, un documento de dirección o un conjunto de imágenes. Cine propone una clasificación: personaje, localización, atrezo, estilo, luz, composición, storyboard. El usuario corrige y aprueba antes de que nada entre en el universo. Si el documento ya trae una referencia válida, no se genera otra. La visión o el OCR de pago solo corre tras confirmar el wallet. Un fallo se enseña y se para.
+
+### Fase 7 — Continuidad de plano a plano
+
+Cada plano puede guardar estado inicial y final: posición de personajes, estado de objetos, vestuario, expresión, mirada, luz, orientación y acción. Al construir el prompt del plano siguiente, ese estado entra como contexto. Se pueden sumar fotogramas aprobados de otros planos o capítulos, y referencias reutilizables, dentro del tope de 4 imágenes que Cine ya envía. Una imagen nueva de plano no sustituye la ficha maestra.
+
+### Fase 8 — Animatic
+
+Reproducir los fotogramas en el orden del capítulo, cada uno durante su duración editorial. Si el plano tiene una locución importada, suena sincronizada. No hay pista de edición, ni cortes, ni render. El montaje definitivo sigue en Video Editor. Cero llamadas de generación.
+
+### Fase 9 — Vídeo fiel al plan, y lotes que se pueden parar
+
+`durationSeconds` del plano no se reescribe. `generatedDurationSeconds` guarda lo que el modelo aceptó. Si hacen falta varios tramos, Cine propone cómo seleccionar, recortar y unir para recuperar la duración editorial sin tirar acciones; no acelera, no ralentiza y no toca el guion hasta que el usuario acepta esa propuesta.
+
+Un plano con un solo fotograma puede generar vídeo. Un plano largo puede planificarse en segmentos aunque todavía falten fotogramas intermedios.
+
+Lote: confirmación de créditos, secuencia, parada en el primer error. El usuario puede detener la cola y reanudarla con otro gesto. Al reanudar no se vuelven a generar recursos ya aprobados.
+
+### Fase 10 — Audio importado y entrega de locuciones
+
+Sin síntesis. Se importa audio, se asocia una voz a un personaje y una locución a un plano o al capítulo, se lee la duración real del archivo y el animatic la usa. La `media_list` lleva el audio con su offset. La ficha de voz deja un sitio claro para una fase posterior de síntesis, que no forma parte de este plan y exigirá su propia decisión de API de pago.
+
+### Fase 11 — Exportar el storyboard
+
+Tres salidas en cliente, sin API: PDF compacto (varios planos por página), PDF detallado (un plano por página, con dirección, texto original del guion, locución y minutado) y ZIP de imágenes.
+
+### Fase 12 — Alcance de la media_list
+
+La salida de una serie es el capítulo activo, salvo que el usuario elija capítulos seleccionados o la serie completa. Filtros: aprobados, storyboard, vídeos, paquete completo. Un nodo individual produce la misma lista que antes de la serie. Video Editor y Export Multimedia siguen consumiendo `kind: "media_list"`.
+
+---
+
+## 11. Pruebas que cruzan fases
+
+Además de los criterios de cada fase:
+
+- Fixture de nodo Cine anterior al cambio, abierto en UI: mismas pestañas, mismos counts, generar sigue pidiendo wallet.
+- `normalizeCineData` idempotente.
+- Ningún `useEffect` nuevo dispara `/api/spaces/cine/analyze`, `/api/gemini/generate-stream` ni `/api/gemini/video`.
+- Buscar en el diff de cada fase: un solo `fetch` de pago por gesto, sin `catch` que vuelva a llamar.
+- Video Editor y Export Multimedia con un nodo single no cambian de resultado (test de `media-list-consumers` y del builder).
+- Companion Nano: editar un personaje de la biblioteca vuelve a la ficha; editar un fotograma vuelve al storyboard del capítulo.
+
+Verificación de UI (cuando la fase toque studio): recorrer el flujo en el navegador, modo single y modo serie, incluido el estado vacío y el capítulo sin análisis. No basta una captura.
+
+### Caso de aceptación: serie de plastilina
+
+No se ejecuta en la Fase 1. Cuando el flujo de serie esté usable, se prueba a mano, y **no se gastan créditos sin autorización explícita**.
+
+- Tres personajes recurrentes: Lara, Brais y Xosé. Una biblioteca de localizaciones. Atrezo que se repite.
+- Guiones técnicos importados desde documentos.
+- Capítulos de unos 60 segundos.
+- El primero tiene exactamente ocho planos, de 6, 6, 6, 12, 10, 8, 5 y 7 segundos.
+- Locución original en gallego, importada, no sintetizada.
+- Storyboard estático, aprobación de cada imagen, vídeos solo desde esas imágenes.
+- Un segundo capítulo reutiliza los mismos personajes y localizaciones sin regenerar sus identidades.
+- Cada capítulo se entrega por separado a Video Editor.
+
+Si en algún paso hiciera falta una llamada de pago, se para y se pide permiso.
+
+---
+
+## 12. Decisiones
+
+Aprobadas el 24 nov 2026, con estas modificaciones ya incorporadas al plan:
+
+1. **Crear en serie directamente**, además de convertir una individual. Los proyectos antiguos no cambian de experiencia.
+2. **Sin tope de capítulos.** Tope blando de 80 planos por capítulo en el análisis técnico: si el documento trae más, se avisa y se pide confirmación. No se corta en silencio.
+3. **Fotogramas de control en el storyboard.** El vídeo se parte en segmentos. No se espera un modelo que acepte N keyframes en una sola llamada.
+4. **Sin síntesis de voz en estas fases.** Sí importación de audio, asociación a personaje y plano, duración real, animatic y envío al editor. La síntesis queda preparada como fase posterior, no autorizada.
+5. **Guion técnico imposible de obedecer:** no se inventa el plano. Se marca incompleto.
+6. **Hasta 12 referencias por ficha y 4 por generación.** Prioridad: bloqueadas del plano, aprobadas del plano, hoja de continuidad.
+7. **La dirección del universo manda.** El distinto de una escena sigue siendo `visualOverride`.
+8. **Tres exportaciones de storyboard:** PDF compacto, PDF detallado (guion, locución y minutado) y ZIP.
+9. **El lote se confirma una vez, se puede parar y se reanuda con otro gesto.** No regenera lo aprobado. Un fallo de saldo para la cola. No hay reintento automático.
+10. **Atrezo en la biblioteca en la fase 3.** El look se guarda entonces y entra en el prompt en la fase 7, como mucho una referencia si el plano no ha llenado las 4.
+11. **El nodo sigue llamándose Cine.** “Serie” es un modo, no un nodo nuevo.
+12. **La media_list de una serie sale del capítulo activo** salvo elección contraria.
+13. **Cambiar la maestra no reescribe capítulos ya pineados** a una versión concreta.
+14. **La importación de un documento de universo no genera recursos** si ya hay referencias válidas, y no incorpora nada hasta que el usuario aprueba la clasificación.
+
+---
+
+## 13. Qué sigue
+
+La Fase 1 está hecha y no se continúa sola. La Fase 2 (elegir individual o serie al crear el nodo, convertir una individual, y la cáscara Universo / Capítulo) espera autorización expresa. No incluye análisis, generación ni vídeo.
+
+---
+
+## 14. Estado real de la Fase 1
+
+Implementada. Sin interfaz nueva y sin rutas de pago nuevas.
+
+Qué persiste, solo si el JSON lo trae (un proyecto viejo no gana universo ni capítulos al abrirse):
+
+- `productionMode` (`single` si falta).
+- Universo: personajes, localizaciones, atrezo, voces, look, identidad gráfica, referencias reutilizables, propuestas de importación todavía sin aplicar.
+- Capítulos: guion (origen y modo literario o técnico), escenas, locuciones, audios, notas de posproducción, menciones sin resolver, aprobaciones y pins de versión.
+- En cada ficha y fotograma, referencias y versiones. En el vídeo, duración generada distinta de la editorial, versiones y segmentos.
+- Estado inicial y final del plano.
+- Cola de lote (`idle`, `running`, `paused`, `stopped`, `error`) para poder pararla y reanudarla más adelante.
+- Alcance de `media_list` (`scope`, `package`, `includeAudio`) guardado y todavía **sin efecto** sobre los ítems. La lista sigue saliendo de la producción raíz.
+
+`readActiveCineChapter` devuelve `null` en individual aunque hubiera capítulos guardados.
+
+### Criterios de aceptación
+
+| Criterio | Estado |
+|---|---|
+| Un nodo fixture anterior normaliza a `single` y conserva personajes, fondos, fotogramas, vídeo y duración | Cumplido |
+| `buildCineMediaListOutput` de un nodo individual no cambia porque existan capítulos al lado | Cumplido |
+| Normalizar dos veces un nodo de serie no cambia ids, versiones ni pins | Cumplido |
+| Cambiar las versiones de la ficha maestra no modifica el pin del capítulo | Cumplido |
+| Un nodo vacío nuevo sigue siendo individual y su `media_list` está vacía | Cumplido |
+| Sin UI nueva y sin fetch de pago en el diff de esta fase | Cumplido |
+
+### Límites conocidos
+
+La `media_list` aún no emite los capítulos. Un nodo serie, cuando exista la UI, seguiría exportando solo las escenas de la raíz hasta la fase 12. El alcance elegido ya queda guardado.
+
+Los fotogramas de control se guardan en `frames.controls`. El rol del fotograma sigue siendo único, inicio o final, para no romper el studio actual.
+
+La cola de lote solo se normaliza. No ejecuta nada.

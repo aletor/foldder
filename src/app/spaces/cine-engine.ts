@@ -2103,6 +2103,10 @@ function mediaListConfig(data: CineNodeData): Required<NonNullable<CineNodeData[
     includeVideos: data.mediaListOutputConfig?.includeVideos ?? true,
     includeOnlyApprovedVideos: data.mediaListOutputConfig?.includeOnlyApprovedVideos ?? false,
     includePlaceholders: data.mediaListOutputConfig?.includePlaceholders ?? true,
+    // El alcance de serie se persiste, pero la lista sigue saliendo de la producción raíz hasta la fase de capítulos.
+    scope: data.mediaListOutputConfig?.scope ?? "active_chapter",
+    package: data.mediaListOutputConfig?.package ?? "full",
+    includeAudio: data.mediaListOutputConfig?.includeAudio ?? false,
   };
 }
 

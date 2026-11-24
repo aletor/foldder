@@ -71,6 +71,87 @@ export type CineStatus =
   | "frames_ready"
   | "ready_for_video";
 
+export type CineProductionMode = "single" | "series";
+
+export type CineLibraryStatus = "draft" | "generated" | "approved" | "locked";
+
+export type CineAssetVersionSource = "generate" | "edit" | "import" | "restore";
+
+/** Una versión concreta de un recurso, fotograma o vídeo. No sustituye a la maestra por sí sola. */
+export type CineAssetVersion = {
+  id: string;
+  assetId?: string;
+  s3Key?: string;
+  source: CineAssetVersionSource;
+  note?: string;
+  createdAt?: string;
+  /** Duración del clip generado. No es la duración editorial del plano. */
+  generatedDurationSeconds?: number;
+};
+
+export type CineLibraryReferenceRole =
+  | "master"
+  | "extra"
+  | "style"
+  | "lighting"
+  | "composition"
+  | "storyboard"
+  | "saved_frame";
+
+export type CineLibraryReference = {
+  id: string;
+  assetId?: string;
+  s3Key?: string;
+  role: CineLibraryReferenceRole;
+  note?: string;
+  versionId?: string;
+  origin?: {
+    chapterId?: string;
+    sceneId?: string;
+    frameId?: string;
+  };
+  createdAt?: string;
+};
+
+export type CinePinnedReference = {
+  entityId: string;
+  entityKind: "character" | "location" | "prop" | "look" | "reusable" | "frame";
+  versionId: string;
+};
+
+/** Estado narrativo y espacial de un plano. El final de un plano puede alimentar el inicio del siguiente. */
+export type CineContinuityMoment = {
+  characterPlacements?: Array<{
+    characterId: string;
+    position?: string;
+    wardrobe?: string;
+    expression?: string;
+    gaze?: string;
+  }>;
+  propPlacements?: Array<{
+    propId: string;
+    position?: string;
+    state?: string;
+  }>;
+  lighting?: string;
+  spatialOrientation?: string;
+  actionState?: string;
+};
+
+export type CineShotContinuity = {
+  start?: CineContinuityMoment;
+  end?: CineContinuityMoment;
+};
+
+export type CineApprovalState = "pending" | "approved";
+
+/** Planificación, fotogramas y vídeo se aprueban por separado. */
+export type CineApprovals = {
+  planning?: CineApprovalState;
+  frames?: CineApprovalState;
+  video?: CineApprovalState;
+};
+
 export type CineVisualDirection = {
   mode: CineMode;
   aspectRatio: CineAspectRatio;
@@ -107,6 +188,10 @@ export type CineCharacter = {
   emotionalRange?: string[];
   notes?: string;
   isLocked?: boolean;
+  aliases?: string[];
+  references?: CineLibraryReference[];
+  versions?: CineAssetVersion[];
+  libraryStatus?: CineLibraryStatus;
 };
 
 export type CineBackground = {
@@ -130,6 +215,100 @@ export type CineBackground = {
   lockedElements?: string[];
   notes?: string;
   isLocked?: boolean;
+  aliases?: string[];
+  references?: CineLibraryReference[];
+  versions?: CineAssetVersion[];
+  libraryStatus?: CineLibraryStatus;
+};
+
+export type CineProp = {
+  id: string;
+  name: string;
+  description: string;
+  visualPrompt: string;
+  negativePrompt?: string;
+  aliases?: string[];
+  references?: CineLibraryReference[];
+  versions?: CineAssetVersion[];
+  libraryStatus?: CineLibraryStatus;
+  isLocked?: boolean;
+  notes?: string;
+};
+
+export type CineVoice = {
+  id: string;
+  name: string;
+  characterId?: string;
+  description?: string;
+  language?: string;
+  sampleAssetId?: string;
+  sampleS3Key?: string;
+  notes?: string;
+};
+
+export type CineLookKind = "style" | "lighting" | "photography" | "animation" | "composition";
+
+export type CineLookRef = {
+  id: string;
+  name: string;
+  kind: CineLookKind;
+  description?: string;
+  references?: CineLibraryReference[];
+  versions?: CineAssetVersion[];
+  libraryStatus?: CineLibraryStatus;
+  isLocked?: boolean;
+  notes?: string;
+};
+
+export type CineGraphicIdentity = {
+  logoAssetId?: string;
+  logoS3Key?: string;
+  lowerThirdNotes?: string;
+  titleCardNotes?: string;
+};
+
+export type CineUniverseImportKind =
+  | "character"
+  | "location"
+  | "prop"
+  | "style"
+  | "lighting"
+  | "composition"
+  | "storyboard";
+
+export type CineUniverseImportItem = {
+  id: string;
+  kind: CineUniverseImportKind;
+  name: string;
+  description?: string;
+  assetId?: string;
+  s3Key?: string;
+  page?: number;
+  /** null = todavía sin revisar. */
+  accepted?: boolean | null;
+};
+
+export type CineUniverseImportProposal = {
+  id: string;
+  sourceName?: string;
+  sourceKind?: "pdf" | "image" | "docx" | "other";
+  status: "pending_review" | "applied" | "discarded";
+  items: CineUniverseImportItem[];
+  createdAt?: string;
+};
+
+export type CineUniverse = {
+  visualDirection?: CineVisualDirection;
+  characters: CineCharacter[];
+  locations: CineBackground[];
+  props: CineProp[];
+  voices: CineVoice[];
+  lookRefs: CineLookRef[];
+  graphicIdentity?: CineGraphicIdentity;
+  /** Fotogramas guardados como referencia. No reemplazan la referencia maestra. */
+  reusableReferences: CineLibraryReference[];
+  continuity?: CineContinuitySettings;
+  importProposals?: CineUniverseImportProposal[];
 };
 
 export type CineShot = {
@@ -169,6 +348,7 @@ export type CineFrame = {
   approvedImageS3Key?: string;
   status: "draft" | "generating" | "generated" | "edited" | "approved" | "error";
   generatedFromStudio?: boolean;
+  versions?: CineAssetVersion[];
   metadata?: {
     generatedFrom: "cine-node";
     cineAssetKind?: "scene-frame";
@@ -277,6 +457,9 @@ export type CineVideoPlan = {
   approvedVideoS3Key?: string;
   videoProvider?: "gemini" | "seedance";
   generatedAt?: string;
+  /** Duración que aceptó el modelo. Distinta de `durationSeconds`, que sigue siendo la editorial. */
+  generatedDurationSeconds?: number;
+  versions?: CineAssetVersion[];
   errorMessage?: string;
   missingFrames?: Array<"single" | "start" | "end">;
   warnings?: string[];
@@ -312,7 +495,16 @@ export type CineMediaListOutputConfig = {
   includeVideos?: boolean;
   includeOnlyApprovedVideos?: boolean;
   includePlaceholders?: boolean;
+  /** En serie, qué capítulos salen. Ausente = capítulo activo cuando el modo es serie. */
+  scope?: CineMediaListScope;
+  /** Filtro de paquete. Ausente = paquete completo. */
+  package?: CineMediaListPackage;
+  includeAudio?: boolean;
 };
+
+export type CineMediaListScope = "active_chapter" | "selected_chapters" | "series";
+
+export type CineMediaListPackage = "approved" | "storyboard" | "videos" | "full";
 
 export type CineImageStudioSession = {
   cineNodeId: string;
@@ -386,14 +578,24 @@ export type CineScene = {
   };
   characters: string[];
   backgroundId?: string;
+  propIds?: string[];
+  voiceId?: string;
   shot: CineShot;
   framesMode: "single" | "start_end";
   frames: {
     single?: CineFrame;
     start?: CineFrame;
     end?: CineFrame;
+    /** Puntos de control intermedios. No sustituyen al fotograma único, inicial o final. */
+    controls?: CineFrame[];
   };
+  continuity?: CineShotContinuity;
+  /** Versiones de referencias usadas al producir este plano. No siguen a la maestra si esa cambia. */
+  pinnedReferences?: CinePinnedReference[];
   video?: CineVideoPlan;
+  /** Tramos generados cuando la duración editorial no cabe en un solo clip. */
+  videoSegments?: CineVideoPlan[];
+  approvals?: CineApprovals;
   status:
     | "draft"
     | "ready_to_generate"
@@ -415,8 +617,89 @@ export type CineAnalysisResult = {
   scenes: Partial<CineScene>[];
 };
 
+export type CineScriptSourceKind = "text" | "pdf" | "docx" | "image" | "connected";
+
+export type CineScriptMode = "literary" | "technical";
+
+export type CineAudioAsset = {
+  id: string;
+  title?: string;
+  assetId?: string;
+  s3Key?: string;
+  mimeType?: string;
+  durationSeconds?: number;
+  characterId?: string;
+  voiceId?: string;
+};
+
+export type CineVoiceTrack = {
+  id: string;
+  voiceId?: string;
+  characterId?: string;
+  audioAssetId?: string;
+  text?: string;
+  language?: string;
+  sceneId?: string;
+  offsetSeconds?: number;
+  durationSeconds?: number;
+};
+
+export type CinePostNoteKind = "title" | "logo" | "music" | "ambience" | "sfx" | "opening" | "closing" | "other";
+
+export type CinePostNote = {
+  id: string;
+  kind: CinePostNoteKind;
+  text: string;
+  sceneId?: string;
+};
+
+export type CineUnresolvedMention = {
+  id: string;
+  kind: "character" | "location" | "prop";
+  name: string;
+  sceneIds: string[];
+};
+
+export type CineChapter = {
+  id: string;
+  order: number;
+  title: string;
+  script: {
+    text: string;
+    sourceName?: string;
+    sourceKind: CineScriptSourceKind;
+    scriptMode: CineScriptMode;
+  };
+  targetDurationSeconds?: number;
+  status: CineStatus;
+  scenes: CineScene[];
+  voiceTracks: CineVoiceTrack[];
+  audioAssets: CineAudioAsset[];
+  postNotes: CinePostNote[];
+  unresolvedMentions: CineUnresolvedMention[];
+  approvals: CineApprovals;
+  pinnedReferences: CinePinnedReference[];
+};
+
+export type CineBatchTarget = {
+  id: string;
+  kind: "frame" | "video";
+  chapterId?: string;
+  sceneId: string;
+  /** Si ya está aprobado, una reanudación no lo vuelve a generar. */
+  approved: boolean;
+};
+
+export type CineBatchQueue = {
+  status: "idle" | "running" | "paused" | "stopped" | "error";
+  targets: CineBatchTarget[];
+  cursor: number;
+  errorMessage?: string;
+};
+
 export type CineNodeData = {
   label?: string;
+  productionMode?: CineProductionMode;
   sourceScript?: {
     nodeId?: string;
     text: string;
@@ -432,6 +715,11 @@ export type CineNodeData = {
   scenes: CineScene[];
   continuity?: CineContinuitySettings;
   mediaListOutputConfig?: CineMediaListOutputConfig;
+  universe?: CineUniverse;
+  chapters?: CineChapter[];
+  activeChapterId?: string;
+  selectedChapterIds?: string[];
+  batchQueue?: CineBatchQueue;
   selectedSceneId?: string;
   value?: string;
   metadata?: {
@@ -517,6 +805,7 @@ export function createEmptyCineNodeData(now = new Date().toISOString()): CineNod
   return {
     label: "Cine",
     manualScript: "",
+    productionMode: "single",
     mode: "short_film",
     status: "empty",
     visualDirection: {
@@ -654,7 +943,7 @@ function normalizeFrame(raw: unknown, fallbackRole: CineFrame["role"]): CineFram
   const status = ["draft", "generating", "generated", "edited", "approved", "error"].includes(asString(row.status))
     ? (row.status as CineFrame["status"])
     : "draft";
-  if (!prompt && !asString(row.imageAssetId) && !asString(row.editedImageAssetId)) return undefined;
+  if (!prompt && !asString(row.imageAssetId) && !asString(row.editedImageAssetId) && !asString(row.approvedImageAssetId) && !(normalizeAssetVersions(row.versions)?.length)) return undefined;
   return {
     id,
     role: (row.role === "single" || row.role === "start" || row.role === "end") ? row.role : fallbackRole,
@@ -668,8 +957,418 @@ function normalizeFrame(raw: unknown, fallbackRole: CineFrame["role"]): CineFram
     approvedImageS3Key: asString(row.approvedImageS3Key) || undefined,
     status,
     generatedFromStudio: Boolean(row.generatedFromStudio),
+    ...libraryVersions(row),
     metadata: asRecord(row.metadata) as CineFrame["metadata"],
   };
+}
+
+function libraryVersions(row: Record<string, unknown>): { versions?: CineAssetVersion[] } {
+  const versions = normalizeAssetVersions(row.versions);
+  return versions ? { versions } : {};
+}
+
+function normalizeAssetVersions(raw: unknown): CineAssetVersion[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.flatMap((item): CineAssetVersion[] => {
+    const row = asRecord(item);
+    const id = asString(row.id);
+    if (!id) return [];
+    const source = asString(row.source);
+    return [{
+      id,
+      assetId: asString(row.assetId) || undefined,
+      s3Key: asString(row.s3Key) || undefined,
+      source: (["generate", "edit", "import", "restore"].includes(source) ? source : "import") as CineAssetVersionSource,
+      note: asString(row.note) || undefined,
+      createdAt: asString(row.createdAt) || undefined,
+      generatedDurationSeconds: typeof row.generatedDurationSeconds === "number" ? row.generatedDurationSeconds : undefined,
+    }];
+  });
+}
+
+const LIBRARY_REFERENCE_ROLES = new Set<CineLibraryReferenceRole>([
+  "master", "extra", "style", "lighting", "composition", "storyboard", "saved_frame",
+]);
+
+function normalizeLibraryReferences(raw: unknown): CineLibraryReference[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.flatMap((item): CineLibraryReference[] => {
+    const row = asRecord(item);
+    const id = asString(row.id);
+    if (!id) return [];
+    const role = asString(row.role);
+    const origin = asRecord(row.origin);
+    const originValue = {
+      chapterId: asString(origin.chapterId) || undefined,
+      sceneId: asString(origin.sceneId) || undefined,
+      frameId: asString(origin.frameId) || undefined,
+    };
+    return [{
+      id,
+      assetId: asString(row.assetId) || undefined,
+      s3Key: asString(row.s3Key) || undefined,
+      role: LIBRARY_REFERENCE_ROLES.has(role as CineLibraryReferenceRole) ? role as CineLibraryReferenceRole : "extra",
+      note: asString(row.note) || undefined,
+      versionId: asString(row.versionId) || undefined,
+      origin: originValue.chapterId || originValue.sceneId || originValue.frameId ? originValue : undefined,
+      createdAt: asString(row.createdAt) || undefined,
+    }];
+  });
+}
+
+function libraryIdentity(row: Record<string, unknown>): Pick<CineCharacter, "aliases" | "references" | "versions" | "libraryStatus"> {
+  const libraryStatus = asString(row.libraryStatus);
+  const identity: Pick<CineCharacter, "aliases" | "references" | "versions" | "libraryStatus"> = {};
+  if (row.aliases !== undefined) identity.aliases = asStringArray(row.aliases);
+  if (row.references !== undefined) identity.references = normalizeLibraryReferences(row.references) ?? [];
+  if (row.versions !== undefined) identity.versions = normalizeAssetVersions(row.versions) ?? [];
+  if (libraryStatus === "draft" || libraryStatus === "generated" || libraryStatus === "approved" || libraryStatus === "locked") {
+    identity.libraryStatus = libraryStatus;
+  }
+  return identity;
+}
+
+function normalizeContinuityMoment(raw: unknown): CineContinuityMoment | undefined {
+  const row = asRecord(raw);
+  if (!Object.keys(row).length) return undefined;
+  const characterPlacements = Array.isArray(row.characterPlacements)
+    ? row.characterPlacements.flatMap((item) => {
+        const placement = asRecord(item);
+        const characterId = asString(placement.characterId);
+        if (!characterId) return [];
+        return [{
+          characterId,
+          position: asString(placement.position) || undefined,
+          wardrobe: asString(placement.wardrobe) || undefined,
+          expression: asString(placement.expression) || undefined,
+          gaze: asString(placement.gaze) || undefined,
+        }];
+      })
+    : undefined;
+  const propPlacements = Array.isArray(row.propPlacements)
+    ? row.propPlacements.flatMap((item) => {
+        const placement = asRecord(item);
+        const propId = asString(placement.propId);
+        if (!propId) return [];
+        return [{
+          propId,
+          position: asString(placement.position) || undefined,
+          state: asString(placement.state) || undefined,
+        }];
+      })
+    : undefined;
+  const moment: CineContinuityMoment = {
+    characterPlacements,
+    propPlacements,
+    lighting: asString(row.lighting) || undefined,
+    spatialOrientation: asString(row.spatialOrientation) || undefined,
+    actionState: asString(row.actionState) || undefined,
+  };
+  if (!moment.characterPlacements?.length && !moment.propPlacements?.length && !moment.lighting && !moment.spatialOrientation && !moment.actionState) {
+    return undefined;
+  }
+  return moment;
+}
+
+function normalizeShotContinuity(raw: unknown): CineShotContinuity | undefined {
+  const row = asRecord(raw);
+  const start = normalizeContinuityMoment(row.start);
+  const end = normalizeContinuityMoment(row.end);
+  if (!start && !end) return undefined;
+  return { start, end };
+}
+
+function normalizeApprovals(raw: unknown): CineApprovals | undefined {
+  const row = asRecord(raw);
+  const read = (key: "planning" | "frames" | "video"): CineApprovalState | undefined => {
+    const value = asString(row[key]);
+    return value === "pending" || value === "approved" ? value : undefined;
+  };
+  const approvals = { planning: read("planning"), frames: read("frames"), video: read("video") };
+  if (!approvals.planning && !approvals.frames && !approvals.video) return undefined;
+  return approvals;
+}
+
+function normalizePinnedReferences(raw: unknown): CinePinnedReference[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.flatMap((item): CinePinnedReference[] => {
+    const row = asRecord(item);
+    const entityId = asString(row.entityId);
+    const versionId = asString(row.versionId);
+    const entityKind = asString(row.entityKind);
+    if (!entityId || !versionId) return [];
+    if (!["character", "location", "prop", "look", "reusable", "frame"].includes(entityKind)) return [];
+    return [{ entityId, versionId, entityKind: entityKind as CinePinnedReference["entityKind"] }];
+  });
+}
+
+function normalizeVideoPlan(raw: unknown): CineVideoPlan {
+  const row = asRecord(raw);
+  const versions = normalizeAssetVersions(row.versions);
+  const generatedDurationSeconds = typeof row.generatedDurationSeconds === "number" ? row.generatedDurationSeconds : undefined;
+  return {
+    ...(row as CineVideoPlan),
+    ...(versions ? { versions } : {}),
+    ...(generatedDurationSeconds !== undefined ? { generatedDurationSeconds } : {}),
+  };
+}
+
+function normalizeProps(raw: unknown): CineProp[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item, index) => {
+    const row = asRecord(item);
+    return {
+      id: asString(row.id, makeCineId("cine_prop")),
+      name: asString(row.name, `Atrezo ${index + 1}`),
+      description: asString(row.description),
+      visualPrompt: asString(row.visualPrompt),
+      negativePrompt: asString(row.negativePrompt) || undefined,
+      notes: asString(row.notes) || undefined,
+      isLocked: Boolean(row.isLocked),
+      ...libraryIdentity(row),
+    };
+  });
+}
+
+function normalizeVoices(raw: unknown): CineVoice[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item, index) => {
+    const row = asRecord(item);
+    return {
+      id: asString(row.id, makeCineId("cine_voice")),
+      name: asString(row.name, `Voz ${index + 1}`),
+      characterId: asString(row.characterId) || undefined,
+      description: asString(row.description) || undefined,
+      language: asString(row.language) || undefined,
+      sampleAssetId: asString(row.sampleAssetId) || undefined,
+      sampleS3Key: asString(row.sampleS3Key) || undefined,
+      notes: asString(row.notes) || undefined,
+    };
+  });
+}
+
+function normalizeLookRefs(raw: unknown): CineLookRef[] {
+  if (!Array.isArray(raw)) return [];
+  const kinds = new Set<CineLookKind>(["style", "lighting", "photography", "animation", "composition"]);
+  return raw.map((item, index) => {
+    const row = asRecord(item);
+    const kind = asString(row.kind);
+    return {
+      id: asString(row.id, makeCineId("cine_look")),
+      name: asString(row.name, `Referencia ${index + 1}`),
+      kind: kinds.has(kind as CineLookKind) ? kind as CineLookKind : "style",
+      description: asString(row.description) || undefined,
+      notes: asString(row.notes) || undefined,
+      isLocked: Boolean(row.isLocked),
+      ...libraryIdentity(row),
+    };
+  });
+}
+
+function normalizeGraphicIdentity(raw: unknown): CineGraphicIdentity | undefined {
+  const row = asRecord(raw);
+  const identity: CineGraphicIdentity = {
+    logoAssetId: asString(row.logoAssetId) || undefined,
+    logoS3Key: asString(row.logoS3Key) || undefined,
+    lowerThirdNotes: asString(row.lowerThirdNotes) || undefined,
+    titleCardNotes: asString(row.titleCardNotes) || undefined,
+  };
+  if (!identity.logoAssetId && !identity.logoS3Key && !identity.lowerThirdNotes && !identity.titleCardNotes) return undefined;
+  return identity;
+}
+
+function normalizeImportProposals(raw: unknown): CineUniverseImportProposal[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const kinds = new Set<CineUniverseImportKind>(["character", "location", "prop", "style", "lighting", "composition", "storyboard"]);
+  return raw.map((item, index) => {
+    const row = asRecord(item);
+    const status = asString(row.status);
+    const sourceKind = asString(row.sourceKind);
+    const items = Array.isArray(row.items) ? row.items.flatMap((entry, entryIndex): CineUniverseImportItem[] => {
+      const proposal = asRecord(entry);
+      const id = asString(proposal.id);
+      const kind = asString(proposal.kind);
+      if (!id || !kinds.has(kind as CineUniverseImportKind)) return [];
+      return [{
+        id,
+        kind: kind as CineUniverseImportKind,
+        name: asString(proposal.name, `Recurso ${entryIndex + 1}`),
+        description: asString(proposal.description) || undefined,
+        assetId: asString(proposal.assetId) || undefined,
+        s3Key: asString(proposal.s3Key) || undefined,
+        page: typeof proposal.page === "number" ? proposal.page : undefined,
+        accepted: typeof proposal.accepted === "boolean" ? proposal.accepted : null,
+      }];
+    }) : [];
+    return {
+      id: asString(row.id, makeCineId("cine_import")),
+      sourceName: asString(row.sourceName) || undefined,
+      sourceKind: sourceKind === "pdf" || sourceKind === "image" || sourceKind === "docx" || sourceKind === "other" ? sourceKind : undefined,
+      status: status === "applied" || status === "discarded" || status === "pending_review" ? status : "pending_review",
+      items,
+      createdAt: asString(row.createdAt) || undefined,
+    };
+  });
+}
+
+function normalizeUniverse(raw: unknown): CineUniverse | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const row = asRecord(raw);
+  const nested = normalizeCineData({
+    characters: row.characters,
+    backgrounds: row.locations,
+    visualDirection: row.visualDirection,
+  });
+  const continuityRaw = asRecord(row.continuity);
+  const hasContinuity = row.continuity !== undefined && row.continuity !== null;
+  return {
+    visualDirection: row.visualDirection ? nested.visualDirection : undefined,
+    characters: nested.characters,
+    locations: nested.backgrounds,
+    props: normalizeProps(row.props),
+    voices: normalizeVoices(row.voices),
+    lookRefs: normalizeLookRefs(row.lookRefs),
+    graphicIdentity: normalizeGraphicIdentity(row.graphicIdentity),
+    reusableReferences: normalizeLibraryReferences(row.reusableReferences) ?? [],
+    continuity: hasContinuity ? {
+      characterSheet: normalizeCharacterSheet(continuityRaw.characterSheet),
+      locationSheet: normalizeLocationSheet(continuityRaw.locationSheet),
+      useCharacterSheetForFrames: typeof continuityRaw.useCharacterSheetForFrames === "boolean" ? continuityRaw.useCharacterSheetForFrames : undefined,
+      useLocationSheetForFrames: typeof continuityRaw.useLocationSheetForFrames === "boolean" ? continuityRaw.useLocationSheetForFrames : undefined,
+    } : undefined,
+    importProposals: normalizeImportProposals(row.importProposals),
+  };
+}
+
+function normalizeAudioAssets(raw: unknown): CineAudioAsset[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item): CineAudioAsset[] => {
+    const row = asRecord(item);
+    const id = asString(row.id);
+    if (!id) return [];
+    return [{
+      id,
+      title: asString(row.title) || undefined,
+      assetId: asString(row.assetId) || undefined,
+      s3Key: asString(row.s3Key) || undefined,
+      mimeType: asString(row.mimeType) || undefined,
+      durationSeconds: typeof row.durationSeconds === "number" ? row.durationSeconds : undefined,
+      characterId: asString(row.characterId) || undefined,
+      voiceId: asString(row.voiceId) || undefined,
+    }];
+  });
+}
+
+function normalizeVoiceTracks(raw: unknown): CineVoiceTrack[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item): CineVoiceTrack[] => {
+    const row = asRecord(item);
+    const id = asString(row.id);
+    if (!id) return [];
+    return [{
+      id,
+      voiceId: asString(row.voiceId) || undefined,
+      characterId: asString(row.characterId) || undefined,
+      audioAssetId: asString(row.audioAssetId) || undefined,
+      text: asString(row.text) || undefined,
+      language: asString(row.language) || undefined,
+      sceneId: asString(row.sceneId) || undefined,
+      offsetSeconds: typeof row.offsetSeconds === "number" ? row.offsetSeconds : undefined,
+      durationSeconds: typeof row.durationSeconds === "number" ? row.durationSeconds : undefined,
+    }];
+  });
+}
+
+function normalizePostNotes(raw: unknown): CinePostNote[] {
+  if (!Array.isArray(raw)) return [];
+  const kinds = new Set<CinePostNoteKind>(["title", "logo", "music", "ambience", "sfx", "opening", "closing", "other"]);
+  return raw.flatMap((item): CinePostNote[] => {
+    const row = asRecord(item);
+    const id = asString(row.id);
+    const kind = asString(row.kind);
+    if (!id || !kinds.has(kind as CinePostNoteKind)) return [];
+    return [{ id, kind: kind as CinePostNoteKind, text: asString(row.text), sceneId: asString(row.sceneId) || undefined }];
+  });
+}
+
+function normalizeUnresolvedMentions(raw: unknown): CineUnresolvedMention[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item): CineUnresolvedMention[] => {
+    const row = asRecord(item);
+    const id = asString(row.id);
+    const kind = asString(row.kind);
+    const name = asString(row.name);
+    if (!id || !name || !["character", "location", "prop"].includes(kind)) return [];
+    return [{ id, kind: kind as CineUnresolvedMention["kind"], name, sceneIds: asStringArray(row.sceneIds) }];
+  });
+}
+
+function normalizeChapters(raw: unknown): CineChapter[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item, index) => {
+    const row = asRecord(item);
+    const script = asRecord(row.script);
+    const sourceKind = asString(script.sourceKind);
+    const scriptMode = asString(script.scriptMode);
+    const status = asString(row.status);
+    return {
+      id: asString(row.id, makeCineId("cine_chapter")),
+      order: typeof row.order === "number" ? row.order : index + 1,
+      title: asString(row.title, `Capítulo ${index + 1}`),
+      script: {
+        text: asString(script.text),
+        sourceName: asString(script.sourceName) || undefined,
+        sourceKind: (["text", "pdf", "docx", "image", "connected"].includes(sourceKind) ? sourceKind : "text") as CineScriptSourceKind,
+        scriptMode: (scriptMode === "technical" ? "technical" : "literary") as CineScriptMode,
+      },
+      targetDurationSeconds: typeof row.targetDurationSeconds === "number" ? row.targetDurationSeconds : undefined,
+      status: Object.keys(CINE_STATUS_LABELS).includes(status) ? status as CineStatus : "empty",
+      scenes: normalizeCineData({ scenes: row.scenes }).scenes,
+      voiceTracks: normalizeVoiceTracks(row.voiceTracks),
+      audioAssets: normalizeAudioAssets(row.audioAssets),
+      postNotes: normalizePostNotes(row.postNotes),
+      unresolvedMentions: normalizeUnresolvedMentions(row.unresolvedMentions),
+      approvals: normalizeApprovals(row.approvals) ?? {},
+      pinnedReferences: normalizePinnedReferences(row.pinnedReferences) ?? [],
+    };
+  }).sort((a, b) => a.order - b.order);
+}
+
+function normalizeBatchQueue(raw: unknown): CineBatchQueue | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const row = asRecord(raw);
+  const status = asString(row.status);
+  const targets = Array.isArray(row.targets) ? row.targets.flatMap((item): CineBatchTarget[] => {
+    const target = asRecord(item);
+    const id = asString(target.id);
+    const sceneId = asString(target.sceneId);
+    const kind = asString(target.kind);
+    if (!id || !sceneId || (kind !== "frame" && kind !== "video")) return [];
+    return [{
+      id,
+      kind,
+      sceneId,
+      chapterId: asString(target.chapterId) || undefined,
+      approved: Boolean(target.approved),
+    }];
+  }) : [];
+  return {
+    status: status === "running" || status === "paused" || status === "stopped" || status === "error" ? status : "idle",
+    targets,
+    cursor: typeof row.cursor === "number" ? row.cursor : 0,
+    errorMessage: asString(row.errorMessage) || undefined,
+  };
+}
+
+export function readCineProductionMode(data: CineNodeData): CineProductionMode {
+  return data.productionMode === "series" ? "series" : "single";
+}
+
+/** En producción individual no hay capítulo activo. En serie, el marcado o el primero. */
+export function readActiveCineChapter(data: CineNodeData): CineChapter | null {
+  if (readCineProductionMode(data) !== "series") return null;
+  const chapters = data.chapters ?? [];
+  return chapters.find((chapter) => chapter.id === data.activeChapterId) ?? chapters[0] ?? null;
 }
 
 export function normalizeCineData(raw: unknown): CineNodeData {
@@ -718,6 +1417,7 @@ export function normalizeCineData(raw: unknown): CineNodeData {
           emotionalRange: asStringArray(character.emotionalRange),
           notes: asString(character.notes),
           isLocked: Boolean(character.isLocked),
+          ...libraryIdentity(character),
         };
       })
     : [];
@@ -749,6 +1449,7 @@ export function normalizeCineData(raw: unknown): CineNodeData {
           lockedElements: asStringArray(background.lockedElements),
           notes: asString(background.notes),
           isLocked: Boolean(background.isLocked),
+          ...libraryIdentity(background),
         };
       })
     : [];
@@ -788,6 +1489,8 @@ export function normalizeCineData(raw: unknown): CineNodeData {
           })(),
           characters: asStringArray(scene.characters),
           backgroundId: asString(scene.backgroundId) || undefined,
+          ...(scene.propIds === undefined ? {} : { propIds: asStringArray(scene.propIds) }),
+          ...(scene.voiceId === undefined ? {} : { voiceId: asString(scene.voiceId) || undefined }),
           shot: {
             shotType,
             cameraMovement: asString(shot.cameraMovement),
@@ -804,8 +1507,15 @@ export function normalizeCineData(raw: unknown): CineNodeData {
             single: normalizeFrame(frames.single, "single"),
             start: normalizeFrame(frames.start, "start"),
             end: normalizeFrame(frames.end, "end"),
+            ...(Array.isArray(frames.controls)
+              ? { controls: frames.controls.map((item) => normalizeFrame(item, "single")).filter((item): item is CineFrame => Boolean(item)) }
+              : {}),
           },
-          video: asRecord(scene.video) as CineVideoPlan,
+          ...(normalizeShotContinuity(scene.continuity) ? { continuity: normalizeShotContinuity(scene.continuity) } : {}),
+          ...(normalizePinnedReferences(scene.pinnedReferences) ? { pinnedReferences: normalizePinnedReferences(scene.pinnedReferences) } : {}),
+          video: normalizeVideoPlan(scene.video),
+          ...(Array.isArray(scene.videoSegments) ? { videoSegments: scene.videoSegments.map((item) => normalizeVideoPlan(item)) } : {}),
+          ...(normalizeApprovals(scene.approvals) ? { approvals: normalizeApprovals(scene.approvals) } : {}),
           status: sceneStatus,
         };
       }).sort((a, b) => a.order - b.order)
@@ -814,6 +1524,7 @@ export function normalizeCineData(raw: unknown): CineNodeData {
   return {
     ...base,
     label: asString(row.label, base.label),
+    productionMode: row.productionMode === "series" ? "series" : "single",
     manualScript: asString(row.manualScript),
     sourceScript: sourceScript.text
       ? {
@@ -862,7 +1573,19 @@ export function normalizeCineData(raw: unknown): CineNodeData {
 	      includeVideos: typeof mediaListOutputConfigRaw.includeVideos === "boolean" ? mediaListOutputConfigRaw.includeVideos : base.mediaListOutputConfig?.includeVideos,
 	      includeOnlyApprovedVideos: typeof mediaListOutputConfigRaw.includeOnlyApprovedVideos === "boolean" ? mediaListOutputConfigRaw.includeOnlyApprovedVideos : base.mediaListOutputConfig?.includeOnlyApprovedVideos,
 	      includePlaceholders: typeof mediaListOutputConfigRaw.includePlaceholders === "boolean" ? mediaListOutputConfigRaw.includePlaceholders : base.mediaListOutputConfig?.includePlaceholders,
+	      ...(mediaListOutputConfigRaw.scope === "active_chapter" || mediaListOutputConfigRaw.scope === "selected_chapters" || mediaListOutputConfigRaw.scope === "series"
+	        ? { scope: mediaListOutputConfigRaw.scope }
+	        : {}),
+	      ...(mediaListOutputConfigRaw.package === "approved" || mediaListOutputConfigRaw.package === "storyboard" || mediaListOutputConfigRaw.package === "videos" || mediaListOutputConfigRaw.package === "full"
+	        ? { package: mediaListOutputConfigRaw.package }
+	        : {}),
+	      ...(typeof mediaListOutputConfigRaw.includeAudio === "boolean" ? { includeAudio: mediaListOutputConfigRaw.includeAudio } : {}),
 	    },
+    ...(row.universe && typeof row.universe === "object" ? { universe: normalizeUniverse(row.universe) } : {}),
+    ...(Array.isArray(row.chapters) ? { chapters: normalizeChapters(row.chapters) } : {}),
+    ...(asString(row.activeChapterId) ? { activeChapterId: asString(row.activeChapterId) } : {}),
+    ...(Array.isArray(row.selectedChapterIds) ? { selectedChapterIds: asStringArray(row.selectedChapterIds) } : {}),
+    ...(row.batchQueue && typeof row.batchQueue === "object" ? { batchQueue: normalizeBatchQueue(row.batchQueue) } : {}),
     selectedSceneId: asString(row.selectedSceneId) || scenes[0]?.id,
     value: asString(row.value),
     metadata: {
