@@ -105,6 +105,9 @@ export function CinematicStoryboard({
   onRenameResource,
   props = [],
   reusable = [],
+  shotBlocked,
+  onConfirmPlanning,
+  onConfirmDirection,
   startOn,
   startPicker,
   startExceptions = false,
@@ -137,6 +140,8 @@ export function CinematicStoryboard({
   onRenameResource?: (kind: "character" | "location" | "prop", id: string, patch: { name?: string; type?: CineBackground["type"] }) => void;
   props?: CineProp[];
   reusable?: NonNullable<CineNodeData["universe"]>["reusableReferences"];
+  shotBlocked?: (scene: CineScene) => string | null;
+  onConfirmPlanning?: () => void;
   startOn?: string;
   startPicker?: PickerKind;
   startExceptions?: boolean;
@@ -196,6 +201,13 @@ export function CinematicStoryboard({
     visualDirection: direction,
     universe: { characters, locations: backgrounds, props, voices: [], lookRefs: looks, reusableReferences: reusable },
   } as unknown as CineNodeData, scene, role) : null;
+  const gate = scene ? shotBlocked?.(scene) ?? null : null;
+  const hold = gate || request?.blocked || null;
+  const holdAction = !hold ? null
+    : /planificaci[oó]n/.test(hold) ? "planning"
+    : /direcci[oó]n art[ií]stica/.test(hold) ? "direction"
+    : /decorado|localizaci[oó]n/.test(hold) ? "place"
+    : "reference";
   const openShot = (id: string) => { setSelected(id); setDirect(true); setDetails(false); setAdvanced(false); setPicker(null); };
   const go = (step: number) => {
     const next = visible[index + step];
@@ -283,15 +295,18 @@ export function CinematicStoryboard({
                   </button>
                 ))}
               </div>
-              {request?.blocked ? <p className="note">{request.blocked}</p> : null}
-              {message ? <p className="note">{message}</p> : null}
-              <button type="button" className="primary" disabled={Boolean(generatingTarget) || (need === "generate" && Boolean(request?.blocked))} onClick={() => {
-                if (need === "place" || need === "reference") { setQuery(""); setPicker({ kind: need === "place" ? "place" : "character", sceneIds: [scene.id] }); return; }
+              {hold ? <p className="note">{hold}</p> : null}
+              {message && message !== hold ? <p className="note">{message}</p> : null}
+              <button type="button" className="primary" disabled={Boolean(generatingTarget)} onClick={() => {
+                if (holdAction === "planning") { onConfirmPlanning?.(); return; }
+                if (holdAction === "direction") { onConfirmDirection?.(); return; }
+                if (holdAction === "place" || need === "place") { setQuery(""); setPicker({ kind: "place", sceneIds: [scene.id] }); return; }
+                if (holdAction === "reference" || need === "reference") { setQuery(""); setPicker({ kind: "character", sceneIds: [scene.id] }); return; }
                 if (need === "review") { onApprove(scene, role); return; }
                 if (need === "approved") { go(1); return; }
                 onGenerate(scene, role);
               }}>
-                {need === "place" ? "Elegir decorado" : need === "reference" ? "Resolver referencia" : need === "review" ? "Aprobar fotograma" : need === "approved" ? "Siguiente plano" : generatingTarget ? "Generando" : "Generar fotograma"}
+                {generatingTarget ? "Generando" : holdAction === "planning" ? "Confirmar planificación" : holdAction === "direction" ? "Confirmar dirección" : holdAction === "place" || need === "place" ? "Elegir decorado" : holdAction === "reference" || need === "reference" ? "Resolver referencia" : need === "review" ? "Aprobar fotograma" : need === "approved" ? "Siguiente plano" : "Generar fotograma"}
               </button>
               {image ? <button type="button" className="ghost" onClick={() => setCorrection((value) => value || "")}>Corregir imagen</button> : null}
               {image && onCorrect ? <label className="block">Instrucción<input aria-label="Corrección del fotograma" value={correction} onChange={(event) => setCorrection(event.target.value)} placeholder="Mantén la composición y corrige el rostro" /></label> : null}

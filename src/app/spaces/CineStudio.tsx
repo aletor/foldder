@@ -111,7 +111,7 @@ import { referenceIsDirectFile, referenceLoaded, referenceStorageKey } from "./c
 import { applyStoryboardDirection, storyboardJobBlocked, toggleStoryboardReference, type StoryboardJob } from "./cine-storyboard";
 import { moveCompositionPanel } from "./cine-composition";
 import { chooseCineSeriesProduction, commitCineIndividualProduction, convertCineIndividualToSeries } from "./cine-series-setup";
-import { applyChapterAnalysis, chapterSceneBlocked, commitChapterView, deliverOriginFrame, deliverOriginVideo, markOriginFrameStatus, projectChapterStudio } from "./cine-chapters";
+import { applyChapterAnalysis, approveChapterLevel, chapterSceneBlocked, commitChapterView, deliverOriginFrame, deliverOriginVideo, markOriginFrameStatus, projectChapterStudio } from "./cine-chapters";
 import { interpretChapter } from "./cine-script";
 import { saveFrameAsReusableReference } from "./cine-library";
 import { libraryMaster, libraryPromptScope, updateLibraryEntity, type LibraryGenerateRequest } from "./cine-library";
@@ -190,6 +190,7 @@ export type CineStudioProps = {
   sceneBlocked?: (scene: CineScene) => string | null;
   onSaveApprovedFrame?: (scene: CineScene, role: CineFrame["role"]) => void;
   onConfirmArtDirection?: () => void;
+  onConfirmPlanning?: () => void;
   onRenameResource?: (kind: "character" | "location" | "prop", id: string, patch: { name?: string; type?: CineBackground["type"] }) => void;
   scriptMode?: "literary" | "technical" | "mixed";
   onInterpretTechnical?: () => void;
@@ -974,6 +975,7 @@ export function CineStudio({
   sceneBlocked,
   onSaveApprovedFrame,
   onConfirmArtDirection,
+  onConfirmPlanning,
   onRenameResource,
   scriptMode = "literary",
   onInterpretTechnical,
@@ -1476,6 +1478,7 @@ export function CineStudio({
 
   const generateImageInCine = useCallback(async (session: Omit<CineImageStudioSession, "nanoNodeId">, targetKey: string, _baseData?: CineNodeData): Promise<CineNodeData | null> => {
     if (generatingTarget) return null;
+    setGenerationMessage("Comprobando referencias…");
     const scene = session.kind === "frame" && session.sceneId ? viewRef.current.scenes.find((item) => item.id === session.sceneId) : undefined;
     const request = scene && session.frameRole && session.mode !== "edit" ? assembleCineFrameRequest(viewRef.current, scene, session.frameRole) : null;
     if (request?.blocked) {
@@ -2007,6 +2010,11 @@ export function CineStudio({
                 onChange(next);
               }}
               sceneBlocked={(scene) => chapterSceneBlocked(rootRef.current, activeChapterId, scene)}
+              onConfirmPlanning={() => {
+                const next = approveChapterLevel(rootRef.current, activeChapterId, "planning");
+                rootRef.current = next;
+                onChange(next);
+              }}
               onConfirmArtDirection={() => {
                 const root = rootRef.current;
                 const current = root.universe?.visualDirection ?? root.visualDirection;
@@ -2104,6 +2112,9 @@ export function CineStudio({
               backgrounds={safeData.backgrounds}
               generatingTarget={generatingTarget}
               message={generationMessage}
+              shotBlocked={sceneBlocked}
+              onConfirmPlanning={onConfirmPlanning}
+              onConfirmDirection={onConfirmArtDirection}
               onGenerate={(scene, role) => void generateFrameSlot(scene, role)}
               onApprove={(scene, role) => mutations.commit((draft) => approveCineFrame(draft, scene.id, role))}
               onEdit={(scene, role) => void openFrameImageStudio(scene, role, "edit")}
@@ -2133,7 +2144,6 @@ export function CineStudio({
               onReassignComposition={(sceneId, targetId) => mutations.commit((draft) => ({ ...draft, scenes: moveCompositionPanel(draft.scenes, sceneId, targetId) }))}
               direction={safeData.visualDirection}
               looks={safeData.universe?.lookRefs ?? []}
-              onConfirmDirection={onConfirmArtDirection}
               onAssignLocation={(sceneId, locationId) => mutations.commit((draft) => ({
                 ...draft,
                 scenes: draft.scenes.map((scene) => scene.id === sceneId ? { ...scene, backgroundId: locationId } : scene),

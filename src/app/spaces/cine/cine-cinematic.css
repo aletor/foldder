@@ -29,6 +29,7 @@
 .cine-ux .text-btn, .cine-ux .fold, .cine-ux .danger { background: transparent; border: 0; color: var(--text); }
 .cine-ux .primary, .cine-ux .ghost { height: 32px; padding: 0 12px; font-size: 13px; border-radius: 0; }
 .cine-ux .primary { background: var(--accent); border: 0; color: white; }
+.cine-ux .primary:disabled, .cine-ux .ghost:disabled { opacity: 0.45; }
 .cine-ux .ghost { background: transparent; border: 1px solid var(--line); color: var(--text); }
 .cine-ux .body { min-height: 0; flex: 1; display: flex; }
 .cine-ux .nav { width: 204px; flex: none; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
