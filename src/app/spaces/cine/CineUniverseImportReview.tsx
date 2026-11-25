@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import type { CineNodeData, CineUniverseImportItem, CineUniverseImportKind, CineUniverseImportProposal } from "../cine-types";
 import { acceptUniverseDirection, applyUniverseImport, updateUniverseImportItem } from "../cine-universe-import";
 import { universeVisionCandidates, universeVisionCostLabel, selectUniverseVisionImages } from "../cine-universe-vision";
+import { CineMenu, CineModal, CineProgress, CineSectionHead } from "./CineDesign";
 
 const GROUPS: Array<{ kind: CineUniverseImportKind | "reference"; title: string }> = [
   { kind: "character", title: "Personajes" },
@@ -69,27 +70,24 @@ export function CineUniverseImportReview({
 
   return (
     <div data-cine-universe-import>
-      <div className="head">
-        <div>
-          <h1>Universo propuesto</h1>
-          <p className="note">{proposal.sourceName} · {included.length} recursos listos · {intelligent ? "organizado con IA, todavía sin guardar" : "lectura básica, sin créditos"}</p>
-        </div>
-        <div className="row">
-          {onAnalyze ? <button type="button" className="ghost" disabled={analyzing || !visionImages.length} onClick={() => setBriefing(true)}>{intelligent ? "Volver a organizar" : "Organizar con IA"}</button> : null}
-          <button type="button" className="ghost" onClick={() => onChange(applyUniverseImport(rejectAll(data, proposal.id), proposal.id))}>No incluir</button>
-          <button type="button" className="primary" onClick={() => onChange(applyUniverseImport(data, proposal.id))}>Guardar universo</button>
-        </div>
-      </div>
-      {analyzing ? <p className="note" role="status">Analizando el documento con visión… puede tardar un minuto. No pulses de nuevo.</p> : null}
-      {message ? <p role="alert" style={{ color: "#f0b4b4", border: "1px solid #5a3030", padding: "8px 10px" }}>{message}</p> : null}
+      <CineSectionHead title="Universo propuesto">
+        <button type="button" className="primary" onClick={() => onChange(applyUniverseImport(data, proposal.id))}>Guardar universo</button>
+        <CineMenu label="Más acciones">
+          {onAnalyze ? <button type="button" disabled={analyzing || !visionImages.length} onClick={() => setBriefing(true)}>{intelligent ? "Volver a organizar" : "Organizar con IA"}</button> : null}
+          <button type="button" onClick={() => onChange(applyUniverseImport(rejectAll(data, proposal.id), proposal.id))}>No incluir</button>
+        </CineMenu>
+      </CineSectionHead>
+      <p className="note">{proposal.sourceName} · {included.length} recursos · {intelligent ? "organizado con IA, sin guardar" : "lectura básica, sin créditos"}</p>
+      {analyzing ? <CineProgress>Analizando el documento… No pulses de nuevo.</CineProgress> : null}
+      {message ? <p role="alert" className="note">{message}</p> : null}
       {proposal.directionNote ? <p className="note">{proposal.directionNote}</p> : null}
       {proposal.directionPrompt ? (
-        <button type="button" className="ghost" onClick={() => onChange(acceptUniverseDirection(data, proposal.id, !proposal.directionAccepted))}>
+        <button type="button" className="text-btn" onClick={() => onChange(acceptUniverseDirection(data, proposal.id, !proposal.directionAccepted))}>
           {proposal.directionAccepted ? "La nota de dirección se incorporará" : "Incorporar la nota de dirección"}
         </button>
       ) : null}
-      <div style={{ display: "flex", gap: 16, alignItems: "flex-start" }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
+      <div className="cine-library-layout">
+        <div className="cine-gallery">
           {proposal.directionPrompt ? (
             <section>
               <h2>Dirección artística</h2>
@@ -109,14 +107,14 @@ export function CineUniverseImportReview({
                       <div key={item.id}>
                         <button
                           type="button"
-                          className={item.kind === "character" ? `portrait${selectedId === item.id ? " on" : ""}` : item.kind === "prop" ? `prop${selectedId === item.id ? " on" : ""}` : `tile${selectedId === item.id ? " on" : ""}`}
+                          className={selectedId === item.id ? "cine-gallery-card on" : "cine-gallery-card"}
                           onClick={() => setSelectedId(item.id)}
                         >
                           {item.assetId ? <img src={item.assetId} alt="" /> : <span className="bare-face">Sin imagen</span>}
-                          <span><strong>{item.name}</strong><em>{itemLabel(item)}</em></span>
+                          <span className="cine-gallery-meta"><strong>{item.name}</strong><em>{itemLabel(item)}</em></span>
                         </button>
                         {views.length ? (
-                          <div className="row">
+                          <div className="row" style={{ justifyContent: "flex-start" }}>
                             {views.map((view) => (
                               <button type="button" key={view.id} className="ghost" onClick={() => setSelectedId(view.id)}>
                                 {view.assetId ? <img src={view.assetId} alt="" style={{ width: 42, height: 56, objectFit: "cover" }} /> : view.view || "Vista"}
@@ -135,58 +133,53 @@ export function CineUniverseImportReview({
         {selected ? <Inspector data={data} proposal={proposal} item={selected} onChange={onChange} /> : null}
       </div>
       {briefing ? (
-        <div className="dialog" role="dialog" aria-label="Importación inteligente" style={{ zIndex: 80 }}>
-          <article>
-            <h2>Organizar con IA</h2>
-            <p className="note">{universeVisionCostLabel(visionImages.length)}{omitted ? ` ${omitted} quedan fuera: primero entran personajes y espacios.` : ""}</p>
-            <p className="note">{intelligent ? "Es otra llamada de pago." : "Adjuntar el documento no ha consumido créditos."} La lectura básica se conserva si cancelas.</p>
-            {analyzing ? <p className="note" role="status">{progress || "Analizando. Si una llamada falla, no se repite."}</p> : null}
-            {message ? <p role="alert" style={{ color: "#f0b4b4", border: "1px solid #5a3030", padding: "8px 10px" }}>{message}</p> : null}
-            <div className="row">
-              <button type="button" className="ghost" disabled={analyzing} onClick={() => setBriefing(false)}>{message ? "Cerrar" : "Cancelar"}</button>
-              <button
-                type="button"
-                className="primary"
-                disabled={analyzing || !onAnalyze || !visionImages.length}
-                onClick={() => {
-                  // Pintar estado antes de serializar el body (puede bloquear el hilo varios segundos).
-                  flushSync(() => setBriefing(true));
-                  void onAnalyze?.();
-                }}
-              >
-                {analyzing ? "Analizando…" : message ? "Reintentar (otro coste)" : "Confirmar análisis"}
-              </button>
-            </div>
-          </article>
-        </div>
+        <CineModal label="Importación inteligente" onClose={() => !analyzing && setBriefing(false)}>
+          <h2>Organizar con IA</h2>
+          <p className="note">{universeVisionCostLabel(visionImages.length)}{omitted ? ` ${omitted} quedan fuera: primero entran personajes y espacios.` : ""}</p>
+          <p className="note">{intelligent ? "Es otra llamada de pago." : "Adjuntar el documento no ha consumido créditos."} La lectura básica se conserva si cancelas.</p>
+          {analyzing ? <CineProgress>{progress || "Analizando. Si una llamada falla, no se repite."}</CineProgress> : null}
+          {message ? <p role="alert" className="note">{message}</p> : null}
+          <div className="row">
+            <button type="button" className="ghost" disabled={analyzing} onClick={() => setBriefing(false)}>{message ? "Cerrar" : "Cancelar"}</button>
+            <button
+              type="button"
+              className="primary"
+              disabled={analyzing || !onAnalyze || !visionImages.length}
+              onClick={() => {
+                flushSync(() => setBriefing(true));
+                void onAnalyze?.();
+              }}
+            >
+              {analyzing ? "Analizando…" : message ? "Reintentar (otro coste)" : "Confirmar análisis"}
+            </button>
+          </div>
+        </CineModal>
       ) : null}
       {resultOpen ? (
-        <div className="dialog" role="dialog" aria-label="Resultado de la organización" style={{ zIndex: 90 }}>
-          <article style={{ width: "min(520px, 100%)" }}>
-            <h2>Resultado</h2>
-            <p className="note">Esto todavía no está en el universo. Revisa y pulsa Guardar universo.</p>
-            <p>Personajes: {report?.characters.length ? report.characters.join(", ") : "no se han identificado nombres nuevos."}</p>
-            <p>Interiores: {report?.interiors.length ? report.interiors.join(", ") : "ninguno."}</p>
-            <p>Exteriores: {report?.exteriors.length ? report.exteriors.join(", ") : "ninguno. Si una fachada sigue como interior, cámbiala al guardar."}</p>
-            <p>Objetos: {report?.props.length ? report.props.join(", ") : "ninguno."}</p>
-            <p className="note">{report?.review ? `${report.review} elementos quedan pendientes de identificar.` : "No hay elementos marcados para revisar."}</p>
-            {report?.omitted.length ? <p className="note">No han entrado en esta llamada las imágenes {report.omitted.join(", ")}. El máximo es 16. No se ha hecho otra llamada.</p> : null}
-            {report?.direction ? (
-              <>
-                <p>{report.direction}</p>
-                <button type="button" className="ghost" onClick={() => onChange(acceptUniverseDirection(data, proposal.id, !proposal.directionAccepted))}>
-                  {proposal.directionAccepted ? "La dirección se guardará" : "Usar esta dirección"}
-                </button>
-              </>
-            ) : (
-              <p className="note">No ha propuesto una dirección artística. Siguen los valores iniciales: Naturalista / Realista y Film Emulation. No vienen del documento.</p>
-            )}
-            <div className="row">
-              <button type="button" className="ghost" onClick={() => setResultOpen(false)}>Ver la propuesta</button>
-              <button type="button" className="primary" onClick={() => { onChange(applyUniverseImport(data, proposal.id)); setResultOpen(false); }}>Guardar universo</button>
-            </div>
-          </article>
-        </div>
+        <CineModal label="Resultado de la organización" onClose={() => setResultOpen(false)}>
+          <h2>Resultado</h2>
+          <p className="note">Esto todavía no está en el universo. Revisa y pulsa Guardar universo.</p>
+          <p>Personajes: {report?.characters.length ? report.characters.join(", ") : "no se han identificado nombres nuevos."}</p>
+          <p>Interiores: {report?.interiors.length ? report.interiors.join(", ") : "ninguno."}</p>
+          <p>Exteriores: {report?.exteriors.length ? report.exteriors.join(", ") : "ninguno. Si una fachada sigue como interior, cámbiala al guardar."}</p>
+          <p>Objetos: {report?.props.length ? report.props.join(", ") : "ninguno."}</p>
+          <p className="note">{report?.review ? `${report.review} elementos quedan pendientes de identificar.` : "No hay elementos marcados para revisar."}</p>
+          {report?.omitted.length ? <p className="note">No han entrado en esta llamada las imágenes {report.omitted.join(", ")}. El máximo es 16. No se ha hecho otra llamada.</p> : null}
+          {report?.direction ? (
+            <>
+              <p>{report.direction}</p>
+              <button type="button" className="ghost" onClick={() => onChange(acceptUniverseDirection(data, proposal.id, !proposal.directionAccepted))}>
+                {proposal.directionAccepted ? "La dirección se guardará" : "Usar esta dirección"}
+              </button>
+            </>
+          ) : (
+            <p className="note">No ha propuesto una dirección artística. Siguen los valores iniciales: Naturalista / Realista y Film Emulation. No vienen del documento.</p>
+          )}
+          <div className="row">
+            <button type="button" className="ghost" onClick={() => setResultOpen(false)}>Ver la propuesta</button>
+            <button type="button" className="primary" onClick={() => { onChange(applyUniverseImport(data, proposal.id)); setResultOpen(false); }}>Guardar universo</button>
+          </div>
+        </CineModal>
       ) : null}
     </div>
   );
