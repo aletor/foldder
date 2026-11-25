@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import "./cine-cinematic.css";
 import {
   CINE_STATUS_LABELS,
@@ -26,7 +27,7 @@ import { CineUniverseDirection } from "./CineUniverseDirection";
 import { CineUniverseImportReview } from "./CineUniverseImportReview";
 import { readUniverseFiles } from "./cine-universe-files";
 import { proposeUniverseImport, type UniverseExtractImage } from "../cine-universe-import";
-import { applyUniverseVision, universeVisionBody, UNIVERSE_VISION_ROUTE } from "../cine-universe-vision";
+import { applyUniverseVision, universeVisionBody, universeVisionCandidates, UNIVERSE_VISION_ROUTE } from "../cine-universe-vision";
 
 type Screen = "home" | "direction" | "characters" | "locations" | "props" | "voices" | "references" | "chapter" | "import";
 type ChapterSurface = "script" | "storyboard" | "video";
@@ -87,6 +88,8 @@ export function CineSeriesStudio({
   const [readingImport, setReadingImport] = useState(false);
   const [analyzingVision, setAnalyzingVision] = useState(false);
   const universeFileRef = useRef<HTMLInputElement>(null);
+  const dataRef = useRef(data);
+  dataRef.current = data;
   const reversible = canRevertCineSeries(data);
   const cover = srcOf(libraryMaster(data.universe?.locations[0] ?? { references: [] }).assetId)
     || srcOf(libraryMaster(data.universe?.characters[0] ?? { references: [] }).assetId)
@@ -137,37 +140,56 @@ export function CineSeriesStudio({
   };
   const analyzeUniverse = async () => {
     if (analyzingVision) return;
-    const proposal = data.universe?.importProposals?.find((item) => item.status === "pending_review");
-    if (!proposal) return;
-    const images: UniverseExtractImage[] = proposal.items.flatMap((item) => {
-      if (!item.assetId?.startsWith("data:image") || item.provenance?.image == null) return [];
-      return [{
-        page: item.provenance.page ?? item.page ?? 1,
-        index: item.provenance.image,
-        x: item.provenance.x ?? 0,
-        y: item.provenance.y ?? 0,
-        w: item.provenance.w ?? 1,
-        h: item.provenance.h ?? 1,
-        width: 1,
-        height: 1,
-        assetId: item.assetId,
-      }];
+    const proposal = dataRef.current.universe?.importProposals?.find((item) => item.status === "pending_review");
+    if (!proposal) {
+      flushSync(() => setImportError("No hay una propuesta pendiente para analizar."));
+      return;
+    }
+    const images: UniverseExtractImage[] = universeVisionCandidates(proposal.items);
+    if (!images.length) {
+      flushSync(() => setImportError("No hay imágenes embebidas (data URL) en la propuesta para analizar."));
+      return;
+    }
+    const proposalId = proposal.id;
+    flushSync(() => {
+      setAnalyzingVision(true);
+      setImportError("");
     });
-    setAnalyzingVision(true);
-    setImportError("");
+    // Ceder un frame para pintar "Analizando…" antes de serializar el body (puede ser muy pesado).
+    await new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => resolve());
+      } else {
+        setTimeout(resolve, 0);
+      }
+    });
+    let requestBody: ReturnType<typeof universeVisionBody>;
+    try {
+      requestBody = universeVisionBody(dataRef.current, images, proposal.pageNotes ?? []);
+    } catch (error) {
+      flushSync(() => {
+        setAnalyzingVision(false);
+        setImportError(error instanceof Error ? error.message : "No se ha podido preparar el análisis.");
+      });
+      return;
+    }
     try {
       const response = await fetch(UNIVERSE_VISION_ROUTE, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(universeVisionBody(data, images, proposal.pageNotes ?? [])),
+        body: JSON.stringify(requestBody),
       });
       const payload = await response.json().catch(() => ({})) as { error?: string; reading?: unknown };
       if (!response.ok) throw new Error(payload.error || "El análisis se ha detenido. No se reintenta.");
-      onChange(applyUniverseVision(data, proposal.id, payload.reading));
+      if (!payload.reading) throw new Error("La respuesta visual llegó vacía. No se reintenta.");
+      onChange(applyUniverseVision(dataRef.current, proposalId, payload.reading));
+      flushSync(() => setImportError(""));
     } catch (error) {
-      setImportError(error instanceof Error ? error.message : "El análisis se ha detenido. No se reintenta.");
+      flushSync(() => {
+        setImportError(error instanceof Error ? error.message : "El análisis se ha detenido. No se reintenta.");
+      });
     } finally {
-      setAnalyzingVision(false);
+      flushSync(() => setAnalyzingVision(false));
     }
   };
 
@@ -222,7 +244,7 @@ export function CineSeriesStudio({
                   <h1>Empieza la serie</h1>
                   <p>Importa un documento de dirección o crea el primer capítulo. No hace falta completar todas las fichas antes del guion.</p>
                   <div className="row">
-                    <button type="button" className="primary" onClick={openUniverseFile}>Importar universo</button>
+                    <button type="button" className="primary" onClick={openUniverseFile}>Importar referencias</button>
                     <button type="button" className="ghost" onClick={() => setScreen("characters")}>Importar imágenes</button>
                     {pendingImport ? <button type="button" className="ghost" onClick={() => setScreen("import")}>Revisar universo</button> : null}
                     <button type="button" className="ghost" onClick={() => { onChange(createCineChapter(data)); setScreen("chapter"); setChapterSurface("script"); }}>Crear el primer capítulo</button>
@@ -254,7 +276,7 @@ export function CineSeriesStudio({
                     })}
                   </div>
                   <div className="row">
-                    <button type="button" className="primary" onClick={openUniverseFile}>Importar universo</button>
+                    <button type="button" className="primary" onClick={openUniverseFile}>Importar referencias</button>
                     {pendingImport ? <button type="button" className="ghost" onClick={() => setScreen("import")}>Revisar universo</button> : null}
                     {readingImport ? <p className="note">Leyendo el documento. No se genera ninguna imagen.</p> : null}
                     {importError ? <p className="note">{importError}</p> : null}
@@ -274,13 +296,14 @@ export function CineSeriesStudio({
                   <input aria-label="Nombre del capítulo" data-cine-chapter-title value={chapterTitle} onChange={(event) => setChapterTitle(event.target.value)} onBlur={commitChapterTitle} style={{ background: "transparent", border: 0, fontFamily: '"Passion One", sans-serif', fontSize: 36, width: "100%" }} />
                   <p data-cine-chapter-status>{active.scenes.length ? `${chapterProgress(active).shots} planos · ${chapterProgress(active).duration} s${active.status === "empty" ? "" : ` · ${CINE_STATUS_LABELS[active.status]}`}` : CINE_STATUS_LABELS[active.status]}</p>
                 </div>
-                <button type="button" className="icon" aria-label="Acciones del capítulo" aria-expanded={menu} onClick={() => setMenu((value) => !value)}><Icon name="more" /></button>
+                <button type="button" className="ghost" aria-label="Acciones del capítulo" aria-expanded={menu} onClick={() => setMenu((value) => !value)}>Acciones</button>
                 {menu ? (
                   <div className="menu" role="menu">
+                    <button type="button" onClick={() => { setMenu(false); document.querySelector<HTMLInputElement>("[data-cine-chapter-title]")?.focus(); }}>Renombrar</button>
                     <button type="button" onClick={() => onChange(reorderCineChapters(data, active.id, -1))}>Subir</button>
                     <button type="button" onClick={() => onChange(reorderCineChapters(data, active.id, 1))}>Bajar</button>
                     <button type="button" onClick={() => onChange(duplicateCineChapter(data, active.id))}>Duplicar</button>
-                    <button type="button" onClick={() => onChange(duplicateCineChapter(data, active.id, { copyMedia: true }))}>Duplicar con medios</button>
+                    <button type="button" onClick={() => onChange(duplicateCineChapter(data, active.id, { copyMedia: true }))}>Duplicar con imágenes y vídeos</button>
                     <button type="button" onClick={() => onChange(approveChapterLevel(data, active.id, "planning"))}>Aprobar planificación</button>
                     <button type="button" onClick={() => onChange(approveChapterLevel(data, active.id, "frames"))}>Aprobar fotogramas</button>
                     <button type="button" onClick={() => onChange(approveChapterLevel(data, active.id, "video"))}>Aprobar vídeo</button>
@@ -304,7 +327,7 @@ export function CineSeriesStudio({
           {screen === "import" ? <CineUniverseImportReview data={data} onChange={onChange} onAnalyze={analyzeUniverse} analyzing={analyzingVision} message={importError} /> : null}
         </main>
       </div>
-      <input ref={universeFileRef} className="is-hidden" type="file" multiple accept="application/pdf,.pdf,.docx,image/*" aria-label="Importar universo" onChange={(event) => void readUniverseFile(event.target.files)} />
+      <input ref={universeFileRef} className="is-hidden" type="file" multiple accept="application/pdf,.pdf,.docx,image/*" aria-label="Importar referencias" onChange={(event) => void readUniverseFile(event.target.files)} />
       {deleteChapterId ? (
         <div className="dialog" role="alertdialog" aria-label="Eliminar capítulo">
           <article>

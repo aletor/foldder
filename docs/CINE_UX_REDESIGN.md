@@ -71,4 +71,12 @@ Estudio real, con componentes de producción y stills locales, sin llamadas de p
 
 1920×1080: inicio, reparto, storyboard, plano y vídeo.
 
-La comparación con el prototipo coincide en composición, tipo, color y densidad. El estudio real no tiene el botón «Recorrido» del prototipo. El inspector de biblioteca sigue usando la ficha funcional dentro del panel de 320 px. El lienzo autenticado no se ha podido recorrer en esta sesión.
+La comparación con el prototipo coincide en composición, tipo, color y densidad. El estudio real no tiene el botón «Recorrido» del prototipo. El lienzo autenticado no se ha podido recorrer en esta sesión.
+
+## Auditoría de uso — 25 nov 2026
+
+Corrección sobre el estudio real, no un prototipo nuevo. La Fase 8 no empieza.
+
+El inspector de biblioteca ya no usa una rejilla de dos columnas dentro de los 320 px: la ficha es vertical, la imagen cabe entera, hay «Cerrar» y el tipo interior/exterior está a la vista. Los títulos de tarjeta se cortan a dos líneas. «Importar referencias», «Organizar con IA» y «Guardar universo» sustituyen a los nombres internos. El guion empieza por adjuntar o pegar; después se elige si Cine propone los planos o si se respetan los del documento.
+
+La llamada ya hecha sobre el PDF de la Diputación no se repite. El resultado visible explica personajes, espacios, lo que no entró en las 16 imágenes y que la dirección artística no se propuso.

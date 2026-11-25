@@ -1,6 +1,6 @@
 # Cine Series Studio — plan maestro
 
-Estado: **aprobado con las decisiones del 24 nov 2026**. Fases 1 a 7 y la fase 6B implementadas en la rama `cine-series-phase-1`. La exportación de storyboard de la fase 11 queda hecha dentro de la fase 7. Fases 8, 9, 10 y 12 sin empezar. La fase extraordinaria CINE UX REDESIGN está implementada sobre el nodo real y espera la prueba personal.
+Estado: **aprobado con las decisiones del 24 nov 2026**. Fases 1 a 7 y la fase 6B implementadas en la rama `cine-series-phase-1`. La integración 6B–7 está aprobada de forma provisional. La validación de producción del 25 nov 2026 no cierra el recorrido real: el lienzo sigue exigiendo sesión y el guion técnico original no se interpreta. La exportación de storyboard de la fase 11 queda hecha dentro de la fase 7. Fases 8, 9, 10 y 12 sin empezar. La fase extraordinaria CINE UX REDESIGN está implementada sobre el nodo real y espera la prueba personal.
 La Fase 2 añade la elección al crear un nodo, la conversión a serie y la navegación Universo / Capítulos. No añade llamadas de pago. Un proyecto antiguo sigue abriéndose como producción individual.
 
 Cine deja de orbitar un único guion y pasa a poder alojar un universo audiovisual permanente del que salen muchos capítulos. La producción individual que existe hoy se conserva tal cual.
@@ -11,7 +11,7 @@ No es otro generador de vídeo. Es un estudio de producción: identidad aprobada
 
 ## 1. Cómo usar este documento
 
-Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1 a 7 están hechas. La Fase 8 no empieza sola. El rediseño visual ya está en el estudio de serie.
+Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1 a 7 y la fase 6B están hechas, y su integración también. La Fase 8 no empieza sola. El rediseño visual ya está en el estudio de serie.
 
 Las decisiones de producto están cerradas en la sección 12.
 
@@ -455,7 +455,7 @@ Aprobadas el 24 nov 2026, con estas modificaciones ya incorporadas al plan:
 
 ## 13. Qué sigue
 
-Las fases 1 a 7 están hechas. La Fase 8 (animatic) espera autorización expresa. No empieza sola.
+Las fases 1 a 7 y la fase 6B están hechas, con la integración entre el universo visual y el storyboard. La validación de producción del 25 nov 2026 está abierta: falta la sesión en el lienzo y el guion técnico original todavía no produce los ocho planos. La Fase 8 (animatic) espera autorización expresa. No empieza sola.
 
 La Fase 6 lee el documento en local y propone el universo. No crea capítulos, no regenera imágenes que ya están en el archivo y no gasta créditos. La visión de un lote de imágenes queda fuera porque la ruta de pago actual no sabe valorar ese lote.
 
@@ -760,3 +760,82 @@ La estimación usa la tarifa de texto multimodal de `pricing-config`: 1200 token
 | Ejecutar Gemini sobre DIP_CO_CAP1.pdf | Pendiente de autorización. Las pruebas usan mocks |
 
 La lectura de un guion fotografiado y el lienzo autenticado siguen pendientes.
+
+---
+
+## 17. Integración de la Fase 7 con la Fase 6B
+
+Hecha. Las dos fases se construyeron en orden inverso y el storyboard no leía todavía lo que la importación visual había escrito.
+
+El plan de referencias ya usaba las fichas del universo. El prompt del fotograma, en cambio, leía los personajes y las localizaciones de la raíz. En una serie esas listas están vacías, así que la descripción, el vestuario y la dirección aprobada no llegaban al modelo. Ahora el prompt usa las fichas del universo cuando existen y, si no, las de la raíz. La producción individual no cambia de fuente.
+
+La vista de perfil se clasifica como perfil y la de espalda como espalda. Un plano entero busca el cuerpo y no el vestuario, el perfil ni la textura. Si la acción pide perfil o espalda, se usa esa referencia. Una perspectiva de localización cuya imagen corresponde a una sola zona entra clasificada con el nombre de esa zona, y el plano la elige. Las zonas se guardan en `location.zones`, que ya existía: no hay un segundo almacén. Las texturas observadas se guardan en `textures` solo si la ficha aún no las tiene.
+
+Completar una ficha rellena el texto vacío y añade las zonas que faltan. No reescribe una ficha bloqueada, no sustituye la imagen maestra, no toca los pins y no modifica un fotograma ya aprobado.
+
+| Criterio | Estado |
+| --- | --- |
+| El storyboard usa la descripción, el vestuario, los materiales y la dirección aceptada | Cumplido en el flujo simulado de la Diputación |
+| La selección usa rostro, cuerpo, perfil, vestuario y la perspectiva de una zona | Cumplido |
+| La continuidad nombra la zona del plano y las zonas conocidas de la localización | Cumplido |
+| Enriquecer una ficha no cambia la maestra, el pin ni el fotograma aprobado | Cumplido |
+| El documento de dirección no abre un capítulo | Cumplido |
+| Generar las imágenes del storyboard | No forma parte de esta auditoría. Sigue exigiendo un gesto y créditos |
+| Enviar DIP_CO_CAP1.pdf a Gemini | Pendiente de autorización. La prueba usa la lectura simulada |
+| Lectura de un guion fotografiado y lienzo autenticado | Siguen pendientes |
+
+La fase 8, el animatic, no está empezada.
+
+---
+
+## 18. Validación de producción — 25 nov 2026
+
+Aprobación provisional de la integración. La Fase 8 no empieza. Esta comprobación usa el documento real `DIP_CO_CAP1.pdf` y el guion técnico de «Primer día de Brais» dentro de `Documento_de_produccion_Capitulos_1-3`. No se ha llamado a Gemini ni a la generación de imágenes.
+
+### Lienzo autenticado
+
+En este navegador `/api/auth/session` responde `null`. La portada muestra «Empieza a crear». `/spaces` llega a dibujar un lienzo vacío y vuelve a la portada. No se ha creado un nodo Cine, no se ha abierto el estudio, no se ha guardado ni reabierto una producción, y no se ha comparado el diseño sobre el nodo real. Las páginas de demostración no cuentan como esta prueba.
+
+### Lectura local de los originales
+
+`DIP_CO_CAP1.pdf` tiene 9 páginas y 25 imágenes colocadas: 3 en la página 1, 4 en la 3 (Lara, Brais, Xosé), 9 en la 5 (interiores) y el avance en las páginas 7 y 8. La importación inteligente envía como máximo 16. Con ese tope entran las hojas de personajes y la mayoría de interiores. Quedan fuera dos recortes de interiores y los recortes de las páginas 7 y 8; de esas páginas entra la hoja completa. La estimación de esa llamada es **0,0023 USD**.
+
+El guion de Brais está en las páginas 10 y 11 del documento de producción. Son ocho planos, de 0 a 60 segundos: 6, 6, 6, 12, 10, 8, 5 y 7. El importador de guion de Cine no usa el lector que sí extrae ese texto. Sobre el PDF real solo recupera los pies de página y el intérprete técnico devuelve **0 planos**. El mismo texto, ya leído página a página, tampoco entra: no es una tabla con columnas separadas por `|` ni un bloque «Plano N» con campos. Pegarlo tal cual no reconstruye el capítulo.
+
+### Primeros tres planos, sin generar
+
+Si la planificación se construye con esas acciones, los tres primeros planos piden inicio y final cada uno: **6 fotogramas**. La estimación que muestra el diálogo es **0,61 USD** (0,101 USD por imagen a 2K). Cada imagen sigue pidiendo confirmación de wallet. La reserva aplica un margen del 15 % sobre esa estimación.
+
+- Plano 1, puesto de Lara, plano medio. Lara sentada con la tableta, mira fuera de cuadro y luego a cámara. Continuidad: acción nueva.
+- Plano 2, puesto de Brais, plano entero. Brais detrás de las carpetas; aparecen tres interrogantes. Continuidad: acción nueva.
+- Plano 3, puesto de Brais, plano medio. Lara llega con la taza; Brais está de perfil y Lara de frente; los interrogantes siguen. Continuidad: directa con el plano 2.
+
+Hasta que el análisis visual clasifique las zonas, el plano avisará de que falta la perspectiva del puesto y usará la vista general. En el plano 3 la palabra «perfil» está en la acción completa, así que la selección puede pedir el perfil también para Lara. Hay que mirarlo en el inspector antes de generar.
+
+### Qué está en la interfaz y qué no
+
+| Funcionalidad | Estado real |
+| --- | --- |
+| Análisis multimodal del documento de dirección | Implementado y conectado al botón, con confirmación de coste. Probado con lectura simulada. El PDF real no se ha enviado. |
+| Estimación y confirmación de coste | Implementado en los dos diálogos. Cifras de arriba calculadas con las mismas funciones, sin llamar al proveedor. |
+| Asociación de referencias al importar | Implementado en la galería de revisión. Probado con mocks. |
+| Selección de referencias por plano | Implementado. El inspector muestra la referencia, el motivo y el aviso de perspectiva. Probado con mocks. |
+| Continuidad narrativa y espacial | Implementado en la planificación local y en el prompt. Probado con el guion de prueba, no con el PDF original. |
+| Fotogramas inicial, final e intermedio | Implementado. Los tres primeros planos piden inicio y final. El intermedio aparece en el plano 4, de 12 s. |
+| Generación individual y conjunta | Implementada: este fotograma, este plano, selección y pendientes. No ejecutada. |
+| Pausa y reanudación | La cola se detiene si el indicador de pausa está activo y «Pendientes» vuelve a lanzar lo no aprobado. El botón Pausar está dentro del diálogo que se cierra al empezar, así que durante la generación no se puede pulsar. No hay un botón Reanudar. |
+| Corrección en lenguaje natural | Implementada sobre un fotograma que ya tiene imagen. Añade una versión. No hay una imagen real sobre la que probarla. |
+| Aprobaciones y versiones | Implementadas: incorporar universo, nota de dirección, planificación, fotograma y capítulo. Probadas en el modelo. |
+| PDF y ZIP | Los botones descargan el archivo. El PDF deja el recuadro de imagen vacío y el ZIP solo lleva el texto. Las imágenes generadas no se empaquetan. |
+
+La evaluación visual de rostros, vestuario, plastilina, decorados y continuidad queda pendiente de la generación que autorice el director. Las pruebas automáticas no la sustituyen.
+
+---
+
+## 19. Prueba real del director — 25 nov 2026
+
+El director importó `DIP_CO_CAP1.pdf` desde Foldder y confirmó la llamada. No se ha repetido. La Fase 8 no empieza.
+
+La llamada respondió 200. El monedero se capturó solo después de interpretar el JSON. Lara, Brais y Xosé quedaron agrupados, con vestuario. Cuatro espacios de la página 5 (imágenes 17 a 20) no se enviaron: el cupo de 16 reservaba un hueco por página y el storyboard ocupó dos plazas. Esas fotos se guardaron con el nombre de la lectura básica, «Interior», y el tipo por defecto interior. Gemini no devolvió `direction`, así que Naturalista / Realista y Film Emulation siguieron siendo los valores iniciales. La dirección solo se escribe si el director pulsa «Usar esta dirección» y la descripción artística está vacía.
+
+A partir de aquí, personajes y espacios entran antes que el storyboard. Al terminar, un resultado dice qué se reconoció, qué quedó fuera y si hay dirección. Guardar el universo sigue siendo un gesto aparte. El inspector cabe en 320 px, los títulos largos se cortan a dos líneas y el guion se adjunta o se pega sin elegir antes «literario» o «técnico».

@@ -1336,6 +1336,25 @@ function continuityLines(data: CineNodeData, scene: CineScene, role: CineFrame["
   return lines;
 }
 
+function foldPrompt(scene: CineScene, name: string): boolean {
+  const text = [scene.shot.action, scene.visualSummary, scene.sourceText].filter(Boolean).join(" ").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const wanted = name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  return Boolean(wanted) && text.includes(wanted);
+}
+
+function zoneLine(background: CineBackground | undefined, scene: CineScene): string | null {
+  const asked = scene.document?.locationZone;
+  if (!background || !asked) return null;
+  const zone = background.zones?.find((item) => {
+    const left = item.name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    const right = asked.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    if (left === right) return true;
+    const [short, long] = left.length < right.length ? [left, right] : [right, left];
+    return short.length >= 4 && long.includes(short);
+  });
+  return line("Zone of this shot", zone ? `${zone.name}${zone.note ? `. ${zone.note}` : ""}` : asked);
+}
+
 function emotionalIntent(scene: CineScene): string {
   return [scene.voiceOver, scene.shot.mood, scene.sourceText]
     .filter(Boolean)
@@ -1352,8 +1371,12 @@ export function buildCineFramePrompt(args: {
 }): string {
   const scene = args.data.scenes.find((item) => item.id === args.sceneId);
   if (!scene) return "";
-  const background = args.data.backgrounds.find((item) => item.id === scene.backgroundId);
-  const characters = args.data.characters.filter((character) => scene.characters.includes(character.id));
+  const places = args.data.universe?.locations?.length ? args.data.universe.locations : args.data.backgrounds;
+  const cast = args.data.universe?.characters?.length ? args.data.universe.characters : args.data.characters;
+  const props = (args.data.universe?.props ?? []).filter((prop) => scene.propIds?.includes(prop.id) || foldPrompt(scene, prop.name));
+  const background = places.find((item) => item.id === scene.backgroundId);
+  const characters = cast.filter((character) => scene.characters.includes(character.id));
+  const directionSource = args.data.visualDirection.globalStylePrompt ? args.data.visualDirection : args.data.universe?.visualDirection ?? args.data.visualDirection;
   const roleLine = args.frameRole === "start" ? "opening keyframe" : args.frameRole === "end" ? "final keyframe" : "main keyframe";
   const frameIntent = args.frameRole === "end"
     ? "show the visual result of the scene action"
@@ -1362,7 +1385,7 @@ export function buildCineFramePrompt(args: {
       : "condense the whole scene into one cinematic image";
   const visualDirection = visualPriority(scene);
   const emotionalContext = emotionalIntent(scene);
-  const effectiveDirection = getEffectiveSceneVisualDirection(args.data, scene);
+  const effectiveDirection = getEffectiveSceneVisualDirection({ ...args.data, visualDirection: directionSource }, scene);
   const useBrandKit = Boolean(args.brainConnected && args.data.visualDirection.useBrain);
   return [
     `Create a cinematic ${roleLine} for a ${CINE_MODE_LABELS[effectiveDirection.mode]} production.`,
@@ -1398,14 +1421,20 @@ export function buildCineFramePrompt(args: {
       line(character.name, character.description),
       line("Visual prompt", character.visualPrompt),
       character.isLocked ? line("Locked continuity traits", character.lockedTraits) : null,
+      line("Appearance", character.appearance),
       line("Wardrobe", character.wardrobe),
     ]),
+    props.length ? "PROPS" : null,
+    ...props.map((prop) => line(prop.name, prop.description || prop.visualPrompt)),
     background ? "" : null,
     background ? "LOCATION / BACKGROUND" : null,
     background ? line(background.name, background.description) : null,
+    background ? line("Interior or exterior", background.type) : null,
     background ? line("Visual prompt", background.visualPrompt) : null,
     background?.isLocked ? line("Locked location elements", background.lockedElements) : null,
     background ? line("Textures", background.textures) : null,
+    background?.zones?.length ? line("Known zones", background.zones.map((zone) => zone.name).join(", ")) : null,
+    zoneLine(background, scene),
     "",
     ...continuityLines(args.data, scene, args.frameRole),
     "CONTINUITY RULES",

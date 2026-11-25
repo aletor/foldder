@@ -10,6 +10,7 @@ import {
   importChapterDocument,
   interpretChapter,
   setChapterScriptMode,
+  setChapterScriptText,
 } from "../cine-script";
 import { extractImageScript, extractScriptFile } from "../cine-script-extract";
 import { readActiveCineChapter, type CineNodeData } from "../cine-types";
@@ -85,15 +86,24 @@ export function CineChapterScriptPanel({ data, onChange }: { data: CineNodeData;
   return (
     <section className={chapter.scenes.length ? "" : "drop"} aria-label="Guion del capítulo">
       <div className="row">
-        <label className="text-sm">
-          Adjuntar guion
-          <input className="ml-3" aria-label="Adjuntar guion" type="file" multiple accept=".pdf,.docx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp" onChange={(event) => void importFiles(event.target.files)} />
-        </label>
-        <button type="button" className="ghost" onClick={() => onChange(setChapterScriptMode(data, chapter.id, "literary"))}>Literario</button>
-        <button type="button" className="ghost" onClick={() => onChange(setChapterScriptMode(data, chapter.id, "technical"))}>Técnico</button>
-        <button type="button" className="primary" onClick={() => onChange(interpretChapter(data, chapter.id))}>
-          {chapter.script.scriptMode === "technical" ? "Interpretar" : "Analizar"}
-        </button>
+        <button type="button" className="primary" onClick={() => document.getElementById(`cine-script-file-${chapter.id}`)?.click()}>Adjuntar guion</button>
+        <input id={`cine-script-file-${chapter.id}`} className="is-hidden" aria-label="Adjuntar guion" type="file" multiple accept=".pdf,.docx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp" onChange={(event) => void importFiles(event.target.files)} />
+      </div>
+      <label className="note">Escribir o pegar el guion
+        <textarea
+          aria-label="Texto del guion"
+          defaultValue={chapter.script.text}
+          key={chapter.script.sourceName || chapter.id}
+          onBlur={(event) => {
+            if (event.target.value !== chapter.script.text) onChange(setChapterScriptText(data, chapter.id, event.target.value));
+          }}
+          style={{ display: "block", width: "100%", minHeight: 120, marginTop: 8, background: "#111", border: "1px solid #252525", padding: 8 }}
+        />
+      </label>
+      <div className="row">
+        <button type="button" className="ghost" aria-pressed={chapter.script.scriptMode === "literary"} onClick={() => onChange(setChapterScriptMode(data, chapter.id, "literary"))}>Dejar que Cine proponga los planos</button>
+        <button type="button" className="ghost" aria-pressed={chapter.script.scriptMode === "technical"} onClick={() => onChange(setChapterScriptMode(data, chapter.id, "technical"))}>Respetar los planos del guion</button>
+        <button type="button" className="primary" onClick={() => onChange(interpretChapter(data, chapter.id))}>Preparar planificación</button>
         {chapter.pendingDocumentId ? (
           <button type="button" className="text-sm text-amber-100" onClick={() => onChange(acceptPendingDocument(data, chapter.id))}>Usar el documento nuevo</button>
         ) : null}
@@ -102,7 +112,7 @@ export function CineChapterScriptPanel({ data, onChange }: { data: CineNodeData;
         ) : null}
       </div>
       <p className="mt-2 text-sm text-white/55">
-        {chapter.script.scriptMode === "technical" ? "Técnico" : "Literario"}
+        {chapter.script.scriptMode === "technical" ? "Se respetan los planos del guion" : "Cine propondrá los planos"}
         {chapter.script.sourceName ? ` · ${chapter.script.sourceName}` : ""}
         {chapter.scenes.length ? ` · ${chapter.scenes.length} planos · ${total}s` : ""}
         {chapter.declaredDurationSeconds ? ` · documento ${chapter.declaredDurationSeconds}s` : ""}

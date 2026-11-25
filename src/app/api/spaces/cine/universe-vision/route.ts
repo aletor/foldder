@@ -14,6 +14,7 @@ import {
 } from "@/lib/wallet-api-gate";
 import { GEMINI_VISION_ANALYSIS_SERVICE_ID } from "@/lib/brain/brain-vision-usage";
 import {
+  extractUniverseVisionJson,
   sanitizeUniverseVision,
   universeVisionEstimateUsd,
   universeVisionPrompt,
@@ -22,6 +23,18 @@ import {
   UNIVERSE_VISION_ROUTE,
   type UniverseVisionBody,
 } from "@/app/spaces/cine-universe-vision";
+
+function geminiResponseText(response: unknown): { text: string; finishReason?: string } {
+  const row = response && typeof response === "object" ? response as {
+    text?: string;
+    candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string }> } }>;
+  } : {};
+  const direct = typeof row.text === "string" ? row.text : "";
+  if (direct.trim()) return { text: direct, finishReason: row.candidates?.[0]?.finishReason };
+  const parts = row.candidates?.[0]?.content?.parts ?? [];
+  const joined = parts.map((part) => part.text || "").filter(Boolean).join("\n");
+  return { text: joined, finishReason: row.candidates?.[0]?.finishReason };
+}
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -122,6 +135,44 @@ export async function POST(request: NextRequest) {
     const actualCostUsd = usage
       ? estimateGeminiUsd(UNIVERSE_VISION_MODEL, usage.inputTokens ?? 0, usage.outputTokens ?? 0)
       : estimatedCostUsd;
+
+    const { text: responseText, finishReason } = geminiResponseText(response);
+    const parsed = extractUniverseVisionJson(responseText);
+    const reading = sanitizeUniverseVision(parsed);
+    if (!reading) {
+      const parsedRow = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed as Record<string, unknown>
+        : {};
+      const sampleList = (value: unknown) => Array.isArray(value)
+        ? value.slice(0, 2).map((entry) => {
+          if (!entry || typeof entry !== "object") return typeof entry;
+          const row = entry as Record<string, unknown>;
+          return {
+            keys: Object.keys(row).slice(0, 10),
+            nameType: typeof (row.name ?? row.nombre),
+            viewsType: Array.isArray(row.views) ? `array:${row.views.length}` : typeof row.views,
+            imagesType: Array.isArray(row.images) ? `array:${row.images.length}` : typeof (row.images ?? row.image),
+          };
+        })
+        : typeof value;
+      console.warn("[cine/universe-vision] unreadable response", {
+        finishReason: finishReason || null,
+        textChars: responseText.length,
+        parsedKeys: Object.keys(parsedRow).slice(0, 12).join(",") || "null",
+        characters: sampleList(parsedRow.characters),
+        locations: sampleList(parsedRow.locations),
+        props: sampleList(parsedRow.props),
+        directionType: typeof parsedRow.direction,
+      });
+      const reason = !responseText.trim()
+        ? `Gemini no devolvió texto utilizable${finishReason ? ` (${finishReason})` : ""}. No se reintenta.`
+        : "La respuesta visual no se pudo interpretar. No se reintenta.";
+      // Liberar reserva: la llamada falló al interpretar; no capturar ni reintentar.
+      await releaseApiWalletChargeOnError(walletCharge, new Error(reason));
+      releaseWalletOnError = false;
+      return NextResponse.json({ error: reason }, { status: 422 });
+    }
+
     releaseWalletOnError = false;
     await walletCharge?.capture({
       actualCostUsd,
@@ -139,15 +190,6 @@ export async function POST(request: NextRequest) {
       totalTokens: usage?.totalTokens,
     });
 
-    const match = (response.text ?? "").match(/\{[\s\S]*\}/);
-    let parsed: unknown = null;
-    if (match) {
-      try { parsed = JSON.parse(match[0]); } catch { parsed = null; }
-    }
-    const reading = sanitizeUniverseVision(parsed);
-    if (!reading) {
-      return NextResponse.json({ error: "La respuesta visual no se pudo interpretar. No se reintenta." }, { status: 422 });
-    }
     return NextResponse.json({ reading });
   } catch (error: unknown) {
     if (error instanceof ApiServiceDisabledError) {

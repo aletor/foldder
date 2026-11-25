@@ -112,7 +112,8 @@ function momentFrom(scene: CineScene, library: Library, when: "start" | "end"): 
   const text = textOf(scene);
   const folded = fold(text);
   const people = scene.characters.map((id) => {
-    const name = library.characters.find((item) => item.id === id)?.name;
+    const card = library.characters.find((item) => item.id === id);
+    const name = card?.name;
     if (!name || !folded.includes(fold(name))) return null;
     const placement: NonNullable<CineContinuityMoment["characterPlacements"]>[number] = { characterId: id };
     if (/sentad/.test(folded)) placement.position = "sentada o sentado";
@@ -121,7 +122,8 @@ function momentFrom(scene: CineScene, library: Library, when: "start" | "end"): 
     if (/fuera de cuadro|hacia la izquierda/.test(folded) && when === "start") placement.gaze = "fuera de cuadro";
     if (/aliviad/.test(folded)) placement.expression = "aliviado";
     else if (/sonri/.test(folded)) placement.expression = "sonríe";
-    return placement.position || placement.gaze || placement.expression ? placement : { characterId: id };
+    if (card?.wardrobe) placement.wardrobe = card.wardrobe;
+    return placement.position || placement.gaze || placement.expression || placement.wardrobe ? placement : { characterId: id };
   }).filter((item): item is NonNullable<typeof item> => Boolean(item));
   const props = library.props.flatMap((prop) => {
     if (!folded.includes(fold(prop.name))) return [];
@@ -175,13 +177,22 @@ function versionFor(assetId: string | undefined, versions?: Array<{ id: string; 
   return versions.find((item) => item.assetId === assetId)?.id;
 }
 
+function referenceText(item: { classification?: string; note?: string }): string {
+  return fold(`${item.classification || ""} ${item.note || ""}`);
+}
+
 function characterAsset(character: CineCharacter, shot: CineShot): { assetId?: string; reason: string; versionId?: string } {
   const refs = character.references ?? [];
-  const face = refs.find((item) => /rostro|cara|expres|facial/.test(fold(`${item.classification || ""} ${item.note || ""}`)) && item.assetId);
-  const body = refs.find((item) => /cuerpo|proporc|vestuario|entero|figura/.test(fold(`${item.classification || ""} ${item.note || ""}`)) && item.assetId);
+  const action = fold(`${shot.action || ""} ${shot.cameraDescription || ""}`);
+  const face = refs.find((item) => item.assetId && /rostro|cara|expres|facial/.test(referenceText(item)));
+  const body = refs.find((item) => item.assetId && /cuerpo|proporc|entero|figura|frontal/.test(referenceText(item)) && !/perfil|espalda|textura/.test(referenceText(item)));
+  const profile = refs.find((item) => item.assetId && /perfil/.test(referenceText(item)));
+  const back = refs.find((item) => item.assetId && /espalda/.test(referenceText(item)));
   const master = libraryMaster(character);
   const close = shot.shotType === "closeup" || shot.shotType === "extreme_closeup" || shot.shotType === "detail";
   const wide = shot.shotType === "wide" || shot.shotType === "extreme_wide";
+  if (/perfil/.test(action) && profile?.assetId) return { assetId: profile.assetId, reason: "El plano pide el perfil", versionId: profile.versionId };
+  if (/espalda|de espaldas/.test(action) && back?.assetId) return { assetId: back.assetId, reason: "El plano pide la espalda", versionId: back.versionId };
   if (close && face?.assetId) return { assetId: face.assetId, reason: "Primer plano: referencia del rostro", versionId: face.versionId };
   if (wide && body?.assetId) return { assetId: body.assetId, reason: "Plano entero: proporciones y vestuario", versionId: body.versionId };
   return { assetId: master.assetId, reason: "Identidad maestra", versionId: versionFor(master.assetId, character.versions) };

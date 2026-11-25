@@ -1,4 +1,4 @@
-import { createLibraryEntity, importDirectionReferences, importLibraryImages, updateLibraryEntity, updateUniverseVisualDirection } from "./cine-library";
+import { classifyLibraryReference, createLibraryEntity, importDirectionReferences, importLibraryImages, updateLibraryEntity, updateUniverseVisualDirection } from "./cine-library";
 import {
   makeCineId,
   type CineLookKind,
@@ -179,8 +179,10 @@ export function proposeUniverseImport(
     let matchId: string | undefined;
     let accepted: boolean | null = true;
     let confidence: CineUniverseImportItem["confidence"] = nameLabel ? "explicit" : "visual";
+    let quote = "";
     if (!name && role === "storyboard" && caption && !isChild) {
-      name = caption.text.replace(/\s+/g, " ").trim().slice(0, 56);
+      quote = caption.text.replace(/\s+/g, " ").trim();
+      name = quote.slice(0, 42);
       confidence = "explicit";
     }
 
@@ -203,8 +205,17 @@ export function proposeUniverseImport(
       confidence = "proposal";
     } else if (!name) {
       const count = items.filter((item) => item.kind === kind && item.page === image.page).length + 1;
-      name = kind === "location" ? `Interior ${count}` : kind === "storyboard" ? `Referencia ${count}` : kind === "character" ? `Personaje ${count}` : "Referencia visual";
+      const pageText = fold(labels.map((label) => label.text).join(" "));
+      const saysOut = /\bexteriores?\b/.test(pageText);
+      const saysIn = /\binteriores?\b/.test(pageText);
+      name = kind === "location"
+        ? (saysOut && !saysIn ? `Exterior ${count}` : saysIn && !saysOut ? `Interior ${count}` : `Pendiente de nombrar ${count}`)
+        : kind === "storyboard" ? `Referencia ${count}` : kind === "character" ? `Personaje ${count}` : "Referencia visual";
     }
+    const pageText = fold(labels.map((label) => label.text).join(" "));
+    const setting: CineUniverseImportItem["setting"] | undefined = kind === "location"
+      ? (/\bexteriores?\b/.test(pageText) && !/\binteriores?\b/.test(pageText) ? "exterior" : /\binteriores?\b/.test(pageText) && !/\bexteriores?\b/.test(pageText) ? "interior" : undefined)
+      : undefined;
 
     if (kind === "character" || kind === "location") {
       const pool = kind === "character" ? cards.characters : cards.locations;
@@ -240,7 +251,8 @@ export function proposeUniverseImport(
       page: image.page,
       parentId: image.parentIndex != null ? `parent-${image.page}-${image.parentIndex}` : undefined,
       groupId: disposition === "complement" ? matchId : matchId,
-      description: foundNote(disposition, cards, matchId),
+      description: foundNote(disposition, cards, matchId) || (quote ? quote.slice(0, 240) : undefined),
+      ...(setting ? { setting } : {}),
       provenance: { document: input.sourceName, page: image.page, image: image.index, x: image.x, y: image.y, w: image.w, h: image.h },
     });
   }
@@ -327,9 +339,13 @@ export function applyUniverseImport(data: CineNodeData, proposalId: string): Cin
     } else if (item.groupId) {
       created.set(item.groupId, { kind: item.kind, id: entityId });
     }
-    const classification = item.disposition === "complement" ? viewClassification(item) : undefined;
+    const classification = item.disposition === "complement"
+      ? (libraryKind === "location" && item.zones?.length === 1 ? item.zones[0] : viewClassification(item))
+      : undefined;
     next = importLibraryImages(next, libraryKind, entityId, [{ assetId: item.assetId, s3Key: item.s3Key, name: provenanceName(item) }], classification);
-    if (item.disposition !== "complement") next = writeObservedCard(next, libraryKind, entityId, item);
+    if (item.view && item.disposition !== "complement") next = classifyMasterView(next, libraryKind, entityId, viewClassification(item));
+    if (libraryKind === "location") next = rememberLocation(next, entityId, item, item.disposition === "complement" || Boolean(target?.locked));
+    else if (item.disposition !== "complement" && !target?.locked) next = writeObservedCard(next, libraryKind, entityId, item);
   }
 
   if (proposal.directionAccepted && proposal.directionPrompt && !next.universe?.visualDirection?.globalStylePrompt && !next.visualDirection.globalStylePrompt) {
@@ -341,20 +357,50 @@ export function applyUniverseImport(data: CineNodeData, proposalId: string): Cin
 
 function viewClassification(item: CineUniverseImportItem): string {
   if (item.view === "face" || item.view === "expression") return "rostro";
+  if (item.view === "profile") return "perfil";
+  if (item.view === "back") return "espalda";
   if (item.view === "wardrobe" || item.relation === "wardrobe") return "vestuario";
   if (item.view === "texture") return "textura";
   if (item.view) return "cuerpo entero";
   return "extra";
 }
 
+function classifyMasterView(data: CineNodeData, kind: "character" | "location" | "prop", id: string, classification: string): CineNodeData {
+  const pool = kind === "location" ? data.universe?.locations : kind === "prop" ? data.universe?.props : data.universe?.characters;
+  const master = pool?.find((card) => card.id === id)?.references?.find((reference) => reference.role === "master" && !reference.classification);
+  if (!master) return data;
+  return classifyLibraryReference(data, kind, id, master.id, classification);
+}
+
 function writeObservedCard(data: CineNodeData, kind: "character" | "location" | "prop", id: string, item: CineUniverseImportItem): CineNodeData {
-  const patch: Record<string, string> = {};
-  if (item.description) patch.description = item.description;
-  if (item.appearance) patch.appearance = item.appearance;
-  if (item.wardrobe) patch.wardrobe = item.wardrobe;
-  if (kind === "location" && item.setting) patch.type = item.setting;
+  const pool = kind === "location" ? data.universe?.locations : kind === "prop" ? data.universe?.props : data.universe?.characters;
+  const card = pool?.find((entry) => entry.id === id);
+  if (!card) return data;
+  const patch: Record<string, unknown> = {};
+  if (item.description && !card.description) patch.description = item.description;
+  if (item.appearance && !("appearance" in card && card.appearance)) patch.appearance = item.appearance;
+  if (item.wardrobe && !("wardrobe" in card && card.wardrobe)) patch.wardrobe = item.wardrobe;
   if (!Object.keys(patch).length) return data;
   return updateLibraryEntity(data, kind, id, patch);
+}
+
+function rememberLocation(data: CineNodeData, id: string, item: CineUniverseImportItem, keepIdentity: boolean): CineNodeData {
+  const location = data.universe?.locations.find((entry) => entry.id === id);
+  if (!location) return data;
+  const patch: Record<string, unknown> = {};
+  const untouched = !location.description && !location.visualPrompt;
+  if (!keepIdentity && item.description && !location.description) patch.description = item.description;
+  if (!keepIdentity && untouched && item.setting) patch.type = item.setting;
+  if (!keepIdentity && item.textures?.length && !location.textures?.length) patch.textures = item.textures;
+  if (item.zones?.length) {
+    const known = new Set((location.zones ?? []).map((zone) => zone.name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()));
+    const extra = item.zones.filter((name) => name && !known.has(name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()));
+    if (extra.length) {
+      patch.zones = [...(location.zones ?? []), ...extra.map((name) => ({ id: `zone_${name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "_")}`, name }))];
+    }
+  }
+  if (!Object.keys(patch).length) return data;
+  return updateLibraryEntity(data, "location", id, patch);
 }
 
 function lookKind(kind: CineUniverseImportKind): CineLookKind {

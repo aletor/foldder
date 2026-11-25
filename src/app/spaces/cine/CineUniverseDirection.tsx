@@ -44,16 +44,18 @@ export function CineUniverseDirection({
         <h1>Dirección artística</h1>
         <button type="button" className="primary" onClick={() => fileRef.current?.click()}>Importar referencias</button>
       </div>
-      <label className="block">
+      <label className="block">Descripción artística
         <textarea
-          aria-label="Notas de dirección"
+          aria-label="Descripción artística"
+          placeholder="Materiales, técnica, luz y color. Si está vacía, no viene del documento."
           defaultValue={direction.globalStylePrompt || ""}
-          key={direction.globalStylePrompt}
+          key={direction.globalStylePrompt || "empty-direction"}
           onBlur={(event) => set({ globalStylePrompt: event.target.value })}
           className="lead"
-          style={{ width: "100%", minHeight: 48, background: "transparent", border: 0, resize: "vertical" }}
+          style={{ width: "100%", minHeight: 72, background: "#111", border: "1px solid #252525", padding: 8, resize: "vertical" }}
         />
       </label>
+      {!direction.globalStylePrompt ? <p className="note">No hay una descripción del documento. Los valores iniciales son Naturalista / Realista y Film Emulation. No los ha propuesto el análisis.</p> : null}
       <div className="mood">
         {(data.universe?.lookRefs ?? []).slice(0, 6).map((look) => {
           const image = libraryMaster(look).assetId;

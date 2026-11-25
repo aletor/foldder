@@ -72,7 +72,7 @@ function shotTypeOf(framing: string): { shotType: CineShot["shotType"]; known: b
   const text = fold(framing);
   if (!text) return { shotType: "medium", known: false };
   if (text.includes("detalle")) return { shotType: "detail", known: true };
-  if (text.includes("primer")) return { shotType: "closeup", known: true };
+  if (text.includes("primer") || text.includes("primeiro")) return { shotType: "closeup", known: true };
   if (text.includes("general") || text.includes("abierto")) return { shotType: "wide", known: true };
   if (text.includes("medio")) return { shotType: "medium", known: true };
   if (text.includes("cenital")) return { shotType: "top_shot", known: true };
@@ -445,6 +445,15 @@ function replaceChapter(data: CineNodeData, chapterId: string, patch: (chapter: 
     ...data,
     chapters: (data.chapters ?? []).map((chapter) => chapter.id === chapterId ? patch(chapter) : chapter),
   };
+}
+
+export function setChapterScriptText(data: CineNodeData, chapterId: string, text: string): CineNodeData {
+  return replaceChapter(data, chapterId, (chapter) => ({
+    ...chapter,
+    script: { ...chapter.script, text },
+    status: text.trim() ? "script_received" : chapter.status,
+    planningStale: chapter.scenes.length > 0,
+  }));
 }
 
 export function setChapterScriptMode(data: CineNodeData, chapterId: string, mode: "literary" | "technical"): CineNodeData {

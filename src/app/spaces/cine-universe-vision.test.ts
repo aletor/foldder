@@ -6,6 +6,7 @@ import { applyUniverseImport, proposeUniverseImport, type UniverseExtractImage }
 import { createEmptyCineNodeData, normalizeCineData, type CineNodeData } from "./cine-types";
 import {
   applyUniverseVision,
+  extractUniverseVisionJson,
   sanitizeUniverseVision,
   selectUniverseVisionImages,
   universeVisionCostLabel,
@@ -101,6 +102,11 @@ describe("universe vision", () => {
     const selected = selectUniverseVisionImages(many);
     expect(selected).toHaveLength(16);
     expect(new Set(selected.map((item) => item.page)).size).toBe(3);
+    const locations = Array.from({ length: 14 }, (_, index) => image({ page: 5, index: index + 1 }));
+    const boards = Array.from({ length: 8 }, (_, index) => ({ ...image({ page: 7, index: index + 30 }), deferred: true as const }));
+    const preferred = selectUniverseVisionImages([...boards, ...locations]);
+    expect(preferred.filter((item) => item.page === 5)).toHaveLength(14);
+    expect(preferred.filter((item) => item.page === 7)).toHaveLength(2);
     const prompt = universeVisionPrompt({
       images: [{ index: 1, page: 3, x: 12, y: 20, w: 100, h: 80, dataUrl: "data:image/jpeg;base64,aa" }],
       pages: [{ page: 3, text: "Lara" }],
@@ -118,6 +124,45 @@ describe("universe vision", () => {
     expect(reading?.characters[0]?.views[0]?.confidence).toBe("review");
     expect(JSON.stringify(reading)).not.toContain("amable");
     expect(JSON.stringify(reading)).not.toContain("compañera");
+  });
+
+  it("accepts capitalized and Spanish view labels and fenced JSON", () => {
+    const reading = sanitizeUniverseVision({
+      characters: [{ name: "Lara", views: [{ image: 1, view: "Front" }, { image: 2, view: "perfil" }] }],
+      locations: [{ name: "Calle", setting: "exterior", images: [3], confidence: "high" }],
+    });
+    expect(reading?.characters[0]?.views.map((view) => view.view)).toEqual(["front", "profile"]);
+    const fenced = extractUniverseVisionJson("```json\n{\"characters\":[{\"name\":\"Lara\",\"views\":[{\"image\":1,\"view\":\"front\"}]}],\"locations\":[],\"props\":[]}\n```");
+    expect(sanitizeUniverseVision(fenced)?.characters[0]?.name).toBe("Lara");
+  });
+
+  it("keeps characters when views use string image ids or unknown labels", () => {
+    const reading = sanitizeUniverseVision({
+      characters: [{
+        name: "Lara",
+        views: [{ image: "Imagen 1", view: "plano medio" }, { images: ["2", 3], view: "detalle" }],
+      }],
+      locations: [{ nombre: "Oficina", setting: "interior", image: "8" }],
+      direction: { tecnica: "Plastilina", observable: "Relieve mate." },
+    });
+    expect(reading?.characters[0]?.views.map((view) => view.image)).toEqual([1, 2, 3]);
+    expect(reading?.locations[0]).toMatchObject({ name: "Oficina", images: [8], setting: "interior" });
+    expect(reading?.direction?.technique).toContain("Plastilina");
+  });
+
+  it("accepts character maps keyed by name", () => {
+    const reading = sanitizeUniverseVision({
+      characters: {
+        Lara: { views: [{ image: 1, view: "front" }] },
+        Brais: { views: [{ image: 2, view: "profile" }] },
+      },
+      locations: {
+        Calle: { setting: "exterior", images: [5] },
+      },
+      props: [],
+    });
+    expect(reading?.characters.map((item) => item.name).sort()).toEqual(["Brais", "Lara"]);
+    expect(reading?.locations[0]?.name).toBe("Calle");
   });
 
   it("groups the Diputación views, separates interiors and keeps the storyboard as reference", () => {
@@ -182,7 +227,7 @@ describe("universe vision", () => {
     data = applyUniverseImport(data, "import_lock");
     const lara = data.universe?.characters.find((item) => item.id === "lara");
     expect(lara?.referenceImageAssetId).toBe("asset://lara-master");
-    expect(lara?.references?.some((reference) => reference.assetId === "asset://1-1" && reference.role === "extra" && reference.classification === "cuerpo entero")).toBe(true);
+    expect(lara?.references?.some((reference) => reference.assetId === "asset://1-1" && reference.role === "extra" && reference.classification === "perfil")).toBe(true);
     expect(data.universe?.characters.filter((item) => item.name === "Lara")).toHaveLength(1);
     expect(data.chapters?.[0]?.pinnedReferences).toEqual([{ entityId: "lara", entityKind: "character", versionId: "ver_lara" }]);
   });

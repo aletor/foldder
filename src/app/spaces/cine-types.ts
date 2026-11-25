@@ -356,6 +356,8 @@ export type CineUniverseImportItem = {
   setting?: "interior" | "exterior";
   appearance?: string;
   wardrobe?: string;
+  zones?: string[];
+  textures?: string[];
   /** La asociación no es bastante fiable y espera al director. */
   review?: boolean;
   provenance?: { document?: string; page?: number; image?: number; x?: number; y?: number; w?: number; h?: number };
@@ -375,6 +377,17 @@ export type CineUniverseImportProposal = {
   /** basic = lectura local sin créditos. intelligent = propuesta de visión, todavía sin incorporar. */
   analysis?: "basic" | "intelligent";
   pageNotes?: Array<{ page: number; text: string }>;
+  /** Qué entró en la llamada y qué quedó fuera. No dispara otra llamada. */
+  visionReport?: {
+    analyzed: number;
+    omitted: number[];
+    characters: string[];
+    interiors: string[];
+    exteriors: string[];
+    props: string[];
+    review: number;
+    direction?: string;
+  };
 };
 
 export type CineUniverse = {
@@ -1469,6 +1482,8 @@ function normalizeImportProposals(raw: unknown): CineUniverseImportProposal[] | 
         ...(asString(proposal.setting) === "interior" || asString(proposal.setting) === "exterior" ? { setting: asString(proposal.setting) as CineUniverseImportItem["setting"] } : {}),
         ...(asString(proposal.appearance) ? { appearance: asString(proposal.appearance) } : {}),
         ...(asString(proposal.wardrobe) ? { wardrobe: asString(proposal.wardrobe) } : {}),
+        ...(asStringArray(proposal.zones).length ? { zones: asStringArray(proposal.zones) } : {}),
+        ...(asStringArray(proposal.textures).length ? { textures: asStringArray(proposal.textures) } : {}),
         ...(proposal.review === true ? { review: true } : {}),
         ...(Object.keys(provenance).length ? {
           provenance: {
@@ -1494,6 +1509,18 @@ function normalizeImportProposals(raw: unknown): CineUniverseImportProposal[] | 
       ...(asString(row.directionNote) ? { directionNote: asString(row.directionNote) } : {}),
       ...(typeof row.directionAccepted === "boolean" ? { directionAccepted: row.directionAccepted } : {}),
       ...(asString(row.analysis) === "basic" || asString(row.analysis) === "intelligent" ? { analysis: asString(row.analysis) as CineUniverseImportProposal["analysis"] } : {}),
+      ...(row.visionReport && typeof row.visionReport === "object" ? {
+        visionReport: {
+          analyzed: typeof asRecord(row.visionReport).analyzed === "number" ? asRecord(row.visionReport).analyzed as number : 0,
+          omitted: Array.isArray(asRecord(row.visionReport).omitted) ? (asRecord(row.visionReport).omitted as unknown[]).filter((item): item is number => typeof item === "number") : [],
+          characters: asStringArray(asRecord(row.visionReport).characters),
+          interiors: asStringArray(asRecord(row.visionReport).interiors),
+          exteriors: asStringArray(asRecord(row.visionReport).exteriors),
+          props: asStringArray(asRecord(row.visionReport).props),
+          review: typeof asRecord(row.visionReport).review === "number" ? asRecord(row.visionReport).review as number : 0,
+          ...(asString(asRecord(row.visionReport).direction) ? { direction: asString(asRecord(row.visionReport).direction) } : {}),
+        },
+      } : {}),
       ...(Array.isArray(row.pageNotes) ? {
         pageNotes: row.pageNotes.flatMap((entry) => {
           const note = asRecord(entry);

@@ -8,6 +8,64 @@ export const UNIVERSE_VISION_MAX_IMAGES = 16;
 
 const VIEWS = new Set(["front", "profile", "back", "three_quarter", "expression", "face", "wardrobe", "texture"]);
 
+const VIEW_ALIASES: Record<string, string> = {
+  front: "front",
+  frontal: "front",
+  frente: "front",
+  delantera: "front",
+  profile: "profile",
+  perfil: "profile",
+  side: "profile",
+  lateral: "profile",
+  back: "back",
+  espalda: "back",
+  trasera: "back",
+  rear: "back",
+  three_quarter: "three_quarter",
+  "three-quarter": "three_quarter",
+  threequarter: "three_quarter",
+  "3/4": "three_quarter",
+  "tres cuartos": "three_quarter",
+  trescuartos: "three_quarter",
+  expression: "expression",
+  expresion: "expression",
+  face: "face",
+  cara: "face",
+  rostro: "face",
+  wardrobe: "wardrobe",
+  vestuario: "wardrobe",
+  outfit: "wardrobe",
+  texture: "texture",
+  textura: "texture",
+};
+
+function normalizeView(value: unknown): string | null {
+  const raw = text(value, 40).toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!raw) return null;
+  const compact = raw.replace(/\s+/g, "_");
+  const mapped = VIEW_ALIASES[raw] || VIEW_ALIASES[compact] || (VIEWS.has(compact) ? compact : null);
+  return mapped && VIEWS.has(mapped) ? mapped : null;
+}
+
+/** Extrae el primer objeto JSON de una respuesta de modelo (texto plano o fence markdown). */
+export function extractUniverseVisionJson(raw: string): unknown | null {
+  const source = raw.trim();
+  if (!source) return null;
+  const fenced = source.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = (fenced?.[1] || source).trim();
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const match = candidate.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    try {
+      return JSON.parse(match[0]);
+    } catch {
+      return null;
+    }
+  }
+}
+
 export type UniverseVisionView = {
   image: number;
   view: string;
@@ -35,6 +93,7 @@ export type UniverseVisionReading = {
     light?: string;
     colors?: string;
     zones?: string[];
+    perspectives?: Array<{ image: number; zone: string }>;
     images: number[];
     confidence: "high" | "review";
   }>;
@@ -84,19 +143,44 @@ export function universeVisionCostLabel(imageCount: number): string {
   return `${count} imágenes en una llamada a Gemini 2.5 Flash · estimación ${usd.toFixed(4)} USD. No se generan imágenes. Si falla, no se reintenta.`;
 }
 
-/** Una imagen de cada página y, con el cupo que sobre, el resto. Nunca más de 16. */
-export function selectUniverseVisionImages(images: UniverseExtractImage[]): UniverseExtractImage[] {
-  const sorted = [...images].sort((a, b) => a.page - b.page || Number(a.parentIndex != null) - Number(b.parentIndex != null) || a.index - b.index);
-  const chosen: UniverseExtractImage[] = [];
-  for (const page of [...new Set(sorted.map((image) => image.page))]) {
-    const first = sorted.find((image) => image.page === page);
+type VisionImage = UniverseExtractImage & { deferred?: boolean };
+
+/** Personajes y espacios primero. El storyboard solo entra si queda cupo. Nunca más de 16. */
+export function selectUniverseVisionImages<T extends UniverseExtractImage>(images: T[]): T[] {
+  const deferred = (image: T) => Boolean((image as VisionImage).deferred);
+  const sorted = [...images].sort((a, b) => Number(deferred(a)) - Number(deferred(b)) || a.page - b.page || Number(a.parentIndex != null) - Number(b.parentIndex != null) || a.index - b.index);
+  const primary = sorted.filter((image) => !deferred(image));
+  const later = sorted.filter((image) => deferred(image));
+  const chosen: T[] = [];
+  const pool = primary.length ? primary : sorted;
+  for (const page of [...new Set(pool.map((image) => image.page))]) {
+    const first = pool.find((image) => image.page === page);
     if (first && chosen.length < UNIVERSE_VISION_MAX_IMAGES) chosen.push(first);
   }
-  for (const image of sorted) {
+  for (const image of [...primary, ...later]) {
     if (chosen.length >= UNIVERSE_VISION_MAX_IMAGES) break;
     if (!chosen.includes(image)) chosen.push(image);
   }
   return chosen;
+}
+
+export function universeVisionCandidates(items: CineUniverseImportItem[]): VisionImage[] {
+  return items.flatMap((item) => {
+    if (!item.assetId?.startsWith("data:image") || item.provenance?.image == null) return [];
+    return [{
+      page: item.provenance.page ?? item.page ?? 1,
+      index: item.provenance.image,
+      x: item.provenance.x ?? 0,
+      y: item.provenance.y ?? 0,
+      w: item.provenance.w ?? 1,
+      h: item.provenance.h ?? 1,
+      width: 1,
+      height: 1,
+      assetId: item.assetId,
+      parentIndex: undefined,
+      deferred: item.kind === "storyboard",
+    }];
+  });
 }
 
 export function universeVisionBody(data: CineNodeData, images: UniverseExtractImage[], pages: Array<{ page: number; text: string }> = []): UniverseVisionBody {
@@ -134,9 +218,11 @@ export function universeVisionPrompt(body: UniverseVisionBody): string {
     "Si una asociación no es fiable, márcala como review.",
     "No propongas generar imágenes nuevas.",
     "Devuelve solo JSON con characters, locations, props, direction, duplicates y masterProposals.",
+    "El número de cada imagen es el de «Imagen N» en el catálogo. No uses otro orden.",
     "characters[].views[].view es front, profile, back, three_quarter, expression, face, wardrobe o texture.",
-    "locations[].setting es interior o exterior.",
-    "direction.unverified guarda lo que no se puede comprobar en una imagen fija.",
+    "Cada espacio visible va en locations, con setting interior o exterior. Una fachada, una calle o un paisaje es exterior. No uses interior si no se ve un interior.",
+    "Si un espacio no tiene nombre escrito, propon un nombre descriptivo de lo que se ve, no un número.",
+    "direction es obligatorio: technique, style, materials, palette, lighting y observable. Si las figuras parecen plastilina, stop-motion o ilustración, escríbelo. direction.unverified guarda lo que una imagen fija no puede demostrar.",
     "",
     "IMÁGENES",
     catalog || "Ninguna.",
@@ -158,25 +244,90 @@ function confidence(value: unknown): "high" | "review" {
 }
 
 function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" ? value as Record<string, unknown> : {};
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+/** Acepta 3, "3", "Imagen 3", etc. */
+function numberFromUnknown(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const match = value.match(/-?\d+(\.\d+)?/);
+    if (!match) return null;
+    const n = Number(match[0]);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function numberList(value: unknown): number[] {
+  if (typeof value === "number" || typeof value === "string") {
+    const n = numberFromUnknown(value);
+    return n == null ? [] : [n];
+  }
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => numberFromUnknown(item)).filter((item): item is number => item != null);
+}
+
+/** Acepta arrays o mapas { "Lara": { ... } } → [{ name: "Lara", ... }]. */
+function rowsFromListOrMap(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== "object") return [];
+  return Object.entries(value as Record<string, unknown>).map(([key, entry]) => {
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const row = entry as Record<string, unknown>;
+      if (typeof row.name === "string" || typeof row.nombre === "string") return row;
+      return { ...row, name: key };
+    }
+    return { name: key, value: entry };
+  });
 }
 
 /** Quita personalidad y relaciones. Una confianza ausente queda pendiente de revisión. */
 export function sanitizeUniverseVision(raw: unknown): UniverseVisionReading | null {
   const row = record(raw);
-  const characters = (Array.isArray(row.characters) ? row.characters : []).flatMap((entry) => {
+  const characterRows = rowsFromListOrMap(row.characters ?? row.personajes ?? row.character);
+  const locationRows = rowsFromListOrMap(row.locations ?? row.localizaciones ?? row.location);
+  const propRows = rowsFromListOrMap(row.props ?? row.atrezo ?? row.prop);
+  const characters = characterRows.flatMap((entry) => {
     const card = record(entry);
-    const name = text(card.name, 80);
+    const name = text(card.name ?? card.nombre, 80);
     if (!name) return [];
-    const views = (Array.isArray(card.views) ? card.views : []).flatMap((view) => {
+    const viewRows = Array.isArray(card.views)
+      ? card.views
+      : Array.isArray(card.vistas)
+        ? card.vistas
+        : card.views && typeof card.views === "object"
+          ? [card.views]
+          : [];
+    const views = viewRows.flatMap((view) => {
       const item = record(view);
-      const image = typeof item.image === "number" ? item.image : Number(item.image);
-      const kind = text(item.view, 40);
-      if (!Number.isFinite(image) || !VIEWS.has(kind)) return [];
+      const image = numberFromUnknown(item.image ?? item.imagen ?? item.index ?? item.imageIndex);
+      const kind = normalizeView(item.view ?? item.vista ?? item.angle ?? item.tipo) || "front";
+      if (image == null) {
+        // Algunas respuestas ponen varias imágenes en una sola vista.
+        return numberList(item.images ?? item.imagenes).slice(0, 8).map((img) => ({
+          image: img,
+          view: kind,
+          confidence: "review" as const,
+          ...(text(item.note, 160) ? { note: text(item.note, 160) } : {}),
+        }));
+      }
       return [{ image, view: kind, confidence: confidence(item.confidence), ...(text(item.note, 160) ? { note: text(item.note, 160) } : {}) }];
     });
-    if (!views.length) return [];
     const traits = Array.isArray(card.traits) ? card.traits.map((trait) => text(trait, 80)).filter(Boolean).slice(0, 8) : [];
+    let resolvedViews = views;
+    if (!resolvedViews.length) {
+      // Si el modelo lista imágenes sin vistas tipadas, conserva revisión pendiente.
+      const fallbackImages = numberList(
+        card.images ?? card.imageIndexes ?? card.image_indexes ?? card.imagenes ?? card.image ?? card.imagen,
+      );
+      if (!fallbackImages.length) return [];
+      resolvedViews = fallbackImages.slice(0, 8).map((image) => ({
+        image,
+        view: "front",
+        confidence: "review" as const,
+      }));
+    }
     return [{
       name,
       ...(text(card.appearance) ? { appearance: text(card.appearance) } : {}),
@@ -184,17 +335,20 @@ export function sanitizeUniverseVision(raw: unknown): UniverseVisionReading | nu
       ...(text(card.colors, 120) ? { colors: text(card.colors, 120) } : {}),
       ...(text(card.materials, 120) ? { materials: text(card.materials, 120) } : {}),
       ...(traits.length ? { traits } : {}),
-      views,
+      views: resolvedViews,
     }];
   });
-  const locations = (Array.isArray(row.locations) ? row.locations : []).flatMap((entry) => {
+  const locations = locationRows.flatMap((entry) => {
     const card = record(entry);
-    const name = text(card.name, 80);
-    const images = numberList(card.images);
+    const name = text(card.name ?? card.nombre, 80);
+    const images = numberList(
+      card.images ?? card.imageIndexes ?? card.image_indexes ?? card.imagenes ?? card.image ?? card.imagen,
+    );
     if (!name || !images.length) return [];
+    const settingRaw = text(card.setting ?? card.tipo ?? card.kind, 40).toLowerCase();
     return [{
       name,
-      setting: text(card.setting) === "exterior" ? "exterior" as const : "interior" as const,
+      setting: settingRaw.includes("ext") ? "exterior" as const : "interior" as const,
       ...(text(card.description) ? { description: text(card.description) } : {}),
       ...(text(card.architecture) ? { architecture: text(card.architecture) } : {}),
       ...(text(card.furniture) ? { furniture: text(card.furniture) } : {}),
@@ -202,14 +356,22 @@ export function sanitizeUniverseVision(raw: unknown): UniverseVisionReading | nu
       ...(text(card.light) ? { light: text(card.light) } : {}),
       ...(text(card.colors, 120) ? { colors: text(card.colors, 120) } : {}),
       ...(Array.isArray(card.zones) ? { zones: card.zones.map((zone) => text(zone, 80)).filter(Boolean).slice(0, 8) } : {}),
+      ...(Array.isArray(card.perspectives) ? { perspectives: card.perspectives.flatMap((entry) => {
+        const item = record(entry);
+        const image = typeof item.image === "number" ? item.image : Number(item.image);
+        const zone = text(item.zone, 80);
+        return Number.isFinite(image) && zone ? [{ image, zone }] : [];
+      }).slice(0, 8) } : {}),
       images,
       confidence: confidence(card.confidence),
     }];
   });
-  const props = (Array.isArray(row.props) ? row.props : []).flatMap((entry) => {
+  const props = propRows.flatMap((entry) => {
     const card = record(entry);
-    const name = text(card.name, 80);
-    const images = numberList(card.images);
+    const name = text(card.name ?? card.nombre, 80);
+    const images = numberList(
+      card.images ?? card.imageIndexes ?? card.image_indexes ?? card.imagenes ?? card.image ?? card.imagen,
+    );
     if (!name || !images.length) return [];
     return [{
       name,
@@ -221,20 +383,23 @@ export function sanitizeUniverseVision(raw: unknown): UniverseVisionReading | nu
       confidence: confidence(card.confidence),
     }];
   });
-  const directionRow = record(row.direction);
+  const directionRaw = row.direction ?? row.direccion ?? row.artDirection;
+  const directionRow = typeof directionRaw === "string"
+    ? { observable: directionRaw }
+    : record(directionRaw);
   const direction = {
-    technique: text(directionRow.technique),
-    style: text(directionRow.style),
-    realism: text(directionRow.realism, 40),
-    materials: text(directionRow.materials),
-    textures: text(directionRow.textures),
-    palette: text(directionRow.palette),
-    lighting: text(directionRow.lighting),
-    photography: text(directionRow.photography),
-    composition: text(directionRow.composition),
-    cinematic: text(directionRow.cinematic),
-    observable: text(directionRow.observable, 600),
-    unverified: text(directionRow.unverified, 240),
+    technique: text(directionRow.technique ?? directionRow.tecnica),
+    style: text(directionRow.style ?? directionRow.estilo),
+    realism: text(directionRow.realism ?? directionRow.realismo, 40),
+    materials: text(directionRow.materials ?? directionRow.materiales),
+    textures: text(directionRow.textures ?? directionRow.texturas),
+    palette: text(directionRow.palette ?? directionRow.paleta),
+    lighting: text(directionRow.lighting ?? directionRow.iluminacion ?? directionRow.luz),
+    photography: text(directionRow.photography ?? directionRow.fotografia),
+    composition: text(directionRow.composition ?? directionRow.composicion),
+    cinematic: text(directionRow.cinematic ?? directionRow.cinematografia),
+    observable: text(directionRow.observable ?? directionRow.observado ?? directionRow.summary ?? directionRow.resumen, 600),
+    unverified: text(directionRow.unverified ?? directionRow.noVerificable ?? directionRow.unverifiedNotes, 240),
   };
   const hasDirection = Object.values(direction).some(Boolean);
   if (!characters.length && !locations.length && !props.length && !hasDirection) return null;
@@ -249,11 +414,6 @@ export function sanitizeUniverseVision(raw: unknown): UniverseVisionReading | nu
     }),
     masterProposals: numberList(row.masterProposals),
   };
-}
-
-function numberList(value: unknown): number[] {
-  if (!Array.isArray(value)) return [];
-  return value.map((item) => typeof item === "number" ? item : Number(item)).filter((item) => Number.isFinite(item));
 }
 
 function fold(value: string): string {
@@ -291,22 +451,33 @@ export function applyUniverseVision(data: CineNodeData, proposalId: string, raw:
     const image = item.provenance?.image;
     if (image != null && !byImage.has(image)) byImage.set(image, item);
   }
+  const catalog = selectUniverseVisionImages(universeVisionCandidates(items)).map((image) => image.index);
+  const resolve = (image: number): number | undefined => {
+    if (byImage.has(image)) return image;
+    if (Number.isInteger(image) && image >= 1 && image <= catalog.length) {
+      const mapped = catalog[image - 1];
+      if (mapped != null && byImage.has(mapped)) return mapped;
+    }
+    return undefined;
+  };
   const patch = (id: string, values: Partial<CineUniverseImportItem>) => {
     items = items.map((item) => item.id === id ? { ...item, ...values } : item);
   };
   const take = (image: number) => {
-    if (claimed.has(image)) return undefined;
-    const item = byImage.get(image);
+    const index = resolve(image);
+    if (index == null || claimed.has(index)) return undefined;
+    const item = byImage.get(index);
     if (!item || item.kind === "storyboard") return undefined;
-    claimed.add(image);
+    claimed.add(index);
     return item;
   };
 
   for (const pair of reading.duplicates ?? []) {
     pair.slice(1).forEach((image) => {
-      const item = byImage.get(image);
-      if (!item) return;
-      claimed.add(image);
+      const index = resolve(image);
+      const item = index == null ? undefined : byImage.get(index);
+      if (!item || index == null) return;
+      claimed.add(index);
       patch(item.id, { disposition: "discard", accepted: false, relation: "duplicate", review: false, description: "Imagen duplicada. No se añade otra vez." });
     });
   }
@@ -323,7 +494,7 @@ export function applyUniverseVision(data: CineNodeData, proposalId: string, raw:
     const groupId = existing?.id || `vision:${fold(character.name)}`;
     const appearance = observedText([character.appearance, character.colors, character.materials, character.traits?.join(", ")]);
     ordered.forEach((entry, index) => {
-      const masterProposal = reading.masterProposals?.includes(entry.view.image);
+      const masterProposal = reading.masterProposals?.includes(entry.view.image) || reading.masterProposals?.includes(entry.item.provenance?.image ?? -1);
       const relation = masterProposal ? "master_proposal" : entry.view.view === "wardrobe" ? "wardrobe" : "complement";
       const lead = !existing && index === 0 && !masterProposal;
       patch(entry.item.id, {
@@ -379,6 +550,10 @@ export function applyUniverseVision(data: CineNodeData, proposalId: string, raw:
         groupId,
         relation: lead ? "other" : "complement",
         setting: location.setting,
+        ...(location.perspectives?.find((entry) => entry.image === item.provenance?.image)?.zone
+          ? { zones: [location.perspectives.find((entry) => entry.image === item.provenance?.image)!.zone] }
+          : location.zones?.length ? { zones: location.zones } : {}),
+        ...(location.materials ? { textures: [location.materials] } : {}),
         confidence: location.confidence === "high" ? "visual" : "proposal",
         review: location.confidence === "review",
         description,
@@ -413,11 +588,24 @@ export function applyUniverseVision(data: CineNodeData, proposalId: string, raw:
   }
 
   const prompt = reading.direction ? directionText(reading.direction) : proposal.directionPrompt;
+  const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
+  const analyzed = new Set(catalog);
+  const omitted = universeVisionCandidates(items).map((image) => image.index).filter((index) => !analyzed.has(index));
   const next: CineUniverseImportProposal = {
     ...proposal,
     items,
     analysis: "intelligent",
     directionAccepted: false,
+    visionReport: {
+      analyzed: catalog.length,
+      omitted,
+      characters: unique(items.filter((item) => item.kind === "character" && item.disposition === "new").map((item) => item.name)),
+      interiors: unique(items.filter((item) => item.kind === "location" && item.disposition === "new" && item.setting !== "exterior").map((item) => item.name)),
+      exteriors: unique(items.filter((item) => item.kind === "location" && item.setting === "exterior").map((item) => item.name)),
+      props: unique(items.filter((item) => item.kind === "prop" && item.disposition === "new").map((item) => item.name)),
+      review: items.filter((item) => item.review).length,
+      ...(prompt ? { direction: prompt.slice(0, 280) } : {}),
+    },
     ...(prompt ? { directionPrompt: prompt } : {}),
     directionNote: "Propuesta visual editable. No sustituye una dirección ya aprobada y no entra hasta que la aceptes.",
   };

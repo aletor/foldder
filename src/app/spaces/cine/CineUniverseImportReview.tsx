@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { CineNodeData, CineUniverseImportItem, CineUniverseImportKind, CineUniverseImportProposal } from "../cine-types";
-import { acceptUniverseDirection, applyUniverseImport, updateUniverseImportItem, type UniverseExtractImage } from "../cine-universe-import";
-import { selectUniverseVisionImages, universeVisionCostLabel } from "../cine-universe-vision";
+import { acceptUniverseDirection, applyUniverseImport, updateUniverseImportItem } from "../cine-universe-import";
+import { universeVisionCandidates, universeVisionCostLabel, selectUniverseVisionImages } from "../cine-universe-vision";
 
 const GROUPS: Array<{ kind: CineUniverseImportKind | "reference"; title: string }> = [
   { kind: "character", title: "Personajes" },
@@ -36,26 +37,49 @@ export function CineUniverseImportReview({
   const proposal = pending(data);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [briefing, setBriefing] = useState(false);
+  const [resultOpen, setResultOpen] = useState(false);
+  const wasAnalyzingRef = useRef(false);
+  useEffect(() => {
+    if (analyzing) {
+      wasAnalyzingRef.current = true;
+      setBriefing(true);
+      return;
+    }
+    if (wasAnalyzingRef.current) {
+      wasAnalyzingRef.current = false;
+      if (message) setBriefing(true);
+      else {
+        setBriefing(false);
+        setResultOpen(true);
+      }
+      return;
+    }
+    if (message) setBriefing(true);
+  }, [analyzing, message]);
   if (!proposal) return <p className="note">No hay una propuesta pendiente. Adjunta un documento desde el resumen.</p>;
   const selected = proposal.items.find((item) => item.id === selectedId) ?? null;
   const included = proposal.items.filter((item) => item.accepted !== false && item.disposition !== "discard");
-  const visionImages = selectUniverseVisionImages(imagesOf(proposal.items));
+  const candidates = universeVisionCandidates(proposal.items);
+  const visionImages = selectUniverseVisionImages(candidates);
+  const omitted = Math.max(0, candidates.length - visionImages.length);
   const intelligent = proposal.analysis === "intelligent";
+  const report = proposal.visionReport;
 
   return (
     <div data-cine-universe-import>
       <div className="head">
         <div>
           <h1>Universo propuesto</h1>
-          <p className="note">{proposal.sourceName} · {included.length} recursos listos · {intelligent ? "propuesta visual, todavía sin incorporar" : "importación básica, sin créditos"}</p>
+          <p className="note">{proposal.sourceName} · {included.length} recursos listos · {intelligent ? "organizado con IA, todavía sin guardar" : "lectura básica, sin créditos"}</p>
         </div>
         <div className="row">
-          {onAnalyze ? <button type="button" className="ghost" disabled={analyzing || !visionImages.length} onClick={() => setBriefing(true)}>{intelligent ? "Volver a analizar" : "Importación inteligente"}</button> : null}
-          <button type="button" className="ghost" onClick={() => onChange(applyUniverseImport(rejectAll(data, proposal.id), proposal.id))}>Descartar</button>
-          <button type="button" className="primary" onClick={() => onChange(applyUniverseImport(data, proposal.id))}>Incorporar seleccionados</button>
+          {onAnalyze ? <button type="button" className="ghost" disabled={analyzing || !visionImages.length} onClick={() => setBriefing(true)}>{intelligent ? "Volver a organizar" : "Organizar con IA"}</button> : null}
+          <button type="button" className="ghost" onClick={() => onChange(applyUniverseImport(rejectAll(data, proposal.id), proposal.id))}>No incluir</button>
+          <button type="button" className="primary" onClick={() => onChange(applyUniverseImport(data, proposal.id))}>Guardar universo</button>
         </div>
       </div>
-      {message ? <p className="note">{message}</p> : null}
+      {analyzing ? <p className="note" role="status">Analizando el documento con visión… puede tardar un minuto. No pulses de nuevo.</p> : null}
+      {message ? <p role="alert" style={{ color: "#f0b4b4", border: "1px solid #5a3030", padding: "8px 10px" }}>{message}</p> : null}
       {proposal.directionNote ? <p className="note">{proposal.directionNote}</p> : null}
       {proposal.directionPrompt ? (
         <button type="button" className="ghost" onClick={() => onChange(acceptUniverseDirection(data, proposal.id, !proposal.directionAccepted))}>
@@ -109,14 +133,55 @@ export function CineUniverseImportReview({
         {selected ? <Inspector data={data} proposal={proposal} item={selected} onChange={onChange} /> : null}
       </div>
       {briefing ? (
-        <div className="dialog" role="dialog" aria-label="Importación inteligente">
+        <div className="dialog" role="dialog" aria-label="Importación inteligente" style={{ zIndex: 80 }}>
           <article>
-            <h2>Importación inteligente</h2>
-            <p className="note">{universeVisionCostLabel(visionImages.length)}</p>
+            <h2>Organizar con IA</h2>
+            <p className="note">{universeVisionCostLabel(visionImages.length)}{omitted ? ` ${omitted} quedan fuera: primero entran personajes y espacios.` : ""}</p>
             <p className="note">{intelligent ? "Es otra llamada de pago." : "Adjuntar el documento no ha consumido créditos."} La lectura básica se conserva si cancelas.</p>
+            {analyzing ? <p className="note" role="status">Analizando… una sola llamada a Gemini. Puede tardar hasta un minuto.</p> : null}
+            {message ? <p role="alert" style={{ color: "#f0b4b4", border: "1px solid #5a3030", padding: "8px 10px" }}>{message}</p> : null}
             <div className="row">
-              <button type="button" className="ghost" onClick={() => setBriefing(false)}>Cancelar</button>
-              <button type="button" className="primary" disabled={analyzing || !onAnalyze} onClick={() => { setBriefing(false); void onAnalyze?.(); }}>Confirmar análisis</button>
+              <button type="button" className="ghost" disabled={analyzing} onClick={() => setBriefing(false)}>{message ? "Cerrar" : "Cancelar"}</button>
+              <button
+                type="button"
+                className="primary"
+                disabled={analyzing || !onAnalyze || !visionImages.length}
+                onClick={() => {
+                  // Pintar estado antes de serializar el body (puede bloquear el hilo varios segundos).
+                  flushSync(() => setBriefing(true));
+                  void onAnalyze?.();
+                }}
+              >
+                {analyzing ? "Analizando…" : message ? "Reintentar (otro coste)" : "Confirmar análisis"}
+              </button>
+            </div>
+          </article>
+        </div>
+      ) : null}
+      {resultOpen ? (
+        <div className="dialog" role="dialog" aria-label="Resultado de la organización" style={{ zIndex: 90 }}>
+          <article style={{ width: "min(520px, 100%)" }}>
+            <h2>Resultado</h2>
+            <p className="note">Esto todavía no está en el universo. Revisa y pulsa Guardar universo.</p>
+            <p>Personajes: {report?.characters.length ? report.characters.join(", ") : "no se han identificado nombres nuevos."}</p>
+            <p>Interiores: {report?.interiors.length ? report.interiors.join(", ") : "ninguno."}</p>
+            <p>Exteriores: {report?.exteriors.length ? report.exteriors.join(", ") : "ninguno. Si una fachada sigue como interior, cámbiala al guardar."}</p>
+            <p>Objetos: {report?.props.length ? report.props.join(", ") : "ninguno."}</p>
+            <p className="note">{report?.review ? `${report.review} elementos quedan pendientes de identificar.` : "No hay elementos marcados para revisar."}</p>
+            {report?.omitted.length ? <p className="note">No han entrado en esta llamada las imágenes {report.omitted.join(", ")}. El máximo es 16. No se ha hecho otra llamada.</p> : null}
+            {report?.direction ? (
+              <>
+                <p>{report.direction}</p>
+                <button type="button" className="ghost" onClick={() => onChange(acceptUniverseDirection(data, proposal.id, !proposal.directionAccepted))}>
+                  {proposal.directionAccepted ? "La dirección se guardará" : "Usar esta dirección"}
+                </button>
+              </>
+            ) : (
+              <p className="note">No ha propuesto una dirección artística. Siguen los valores iniciales: Naturalista / Realista y Film Emulation. No vienen del documento.</p>
+            )}
+            <div className="row">
+              <button type="button" className="ghost" onClick={() => setResultOpen(false)}>Ver la propuesta</button>
+              <button type="button" className="primary" onClick={() => { onChange(applyUniverseImport(data, proposal.id)); setResultOpen(false); }}>Guardar universo</button>
             </div>
           </article>
         </div>
@@ -175,23 +240,6 @@ function candidateTargets(data: CineNodeData, proposal: CineUniverseImportPropos
   return [...existing, ...proposed];
 }
 
-function imagesOf(items: CineUniverseImportItem[]): UniverseExtractImage[] {
-  return items.flatMap((item) => {
-    if (!item.assetId?.startsWith("data:image") || item.provenance?.image == null) return [];
-    return [{
-      page: item.provenance.page ?? item.page ?? 1,
-      index: item.provenance.image,
-      x: item.provenance.x ?? 0,
-      y: item.provenance.y ?? 0,
-      w: item.provenance.w ?? 1,
-      h: item.provenance.h ?? 1,
-      width: 1,
-      height: 1,
-      assetId: item.assetId,
-    }];
-  });
-}
-
 function rootsOf(items: CineUniverseImportItem[]): CineUniverseImportItem[] {
   const shown = new Set<string>();
   const roots: CineUniverseImportItem[] = [];
@@ -213,13 +261,13 @@ function rootsOf(items: CineUniverseImportItem[]): CineUniverseImportItem[] {
 
 function itemLabel(item: CineUniverseImportItem): string {
   const state = item.accepted === false || item.disposition === "discard"
-    ? "Fuera"
+    ? "No incluir"
     : item.relation === "duplicate"
       ? "Duplicada"
       : item.relation === "wardrobe"
         ? "Vestuario"
         : item.relation === "master_proposal"
-          ? "Maestra propuesta"
+          ? "Imagen principal propuesta"
           : item.disposition === "complement"
             ? "Vista"
             : "Nuevo";

@@ -154,14 +154,17 @@ export function CineLibraryBoard({
         <h1>{section === "characters" ? "Personajes" : section === "locations" ? "Localizaciones" : section === "props" ? "Atrezo" : section === "voices" ? "Voces" : "Referencias"}</h1>
         <div className="row">
           <input aria-label="Buscar" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar" style={{ background: "transparent", border: 0, borderBottom: "1px solid #252525", width: 160 }} />
-          {onImportUniverse ? <button type="button" className="ghost" onClick={onImportUniverse}>Importar universo</button> : null}
-          {visualKind ? <button type="button" className="primary" onClick={() => { importTarget.current = null; fileRef.current?.click(); }}>Importar imágenes</button> : <button type="button" className="primary" onClick={create}>Nueva voz</button>}
-          <button type="button" className="ghost" onClick={create}>Crear ficha</button>
+          {onImportUniverse ? <button type="button" className="ghost" onClick={onImportUniverse}>Importar referencias</button> : null}
+          {visualKind ? <button type="button" className="primary" onClick={() => { importTarget.current = null; fileRef.current?.click(); }}>Importar imágenes</button> : <button type="button" className="primary" onClick={create}>Añadir voz</button>}
+          <button type="button" className="ghost" onClick={create}>{section === "characters" ? "Añadir personaje" : section === "locations" ? "Añadir localización" : section === "props" ? "Añadir objeto" : section === "voices" ? "Añadir voz" : "Añadir referencia"}</button>
         </div>
       </div>
       <input ref={fileRef} type="file" accept={kind === "voice" ? "audio/*" : "image/*"} multiple className="is-hidden" aria-label="Importar archivos" onChange={(event) => { onFiles(event.target.files, importTarget.current); event.target.value = ""; }} />
 
-      <div style={{ display: "flex", gap: 16, alignItems: "flex-start" }}>
+      {section === "locations" && (data.universe?.importProposals ?? []).some((proposal) => proposal.analysis === "intelligent" && proposal.items.some((item) => item.kind === "location" && /^Interior\b/.test(item.name) && !item.setting)) ? (
+        <p className="note">Algunas localizaciones no entraron en la llamada de visión: el máximo es 16 y antes se reservaban huecos para el storyboard. «Interior» es el nombre de la lectura básica. Cámbialo aquí y marca exterior si es una fachada.</p>
+      ) : null}
+      <div className={(selected ? "with-inspector " : "") + ""} style={{ display: "flex", gap: 16, alignItems: "flex-start", minWidth: 0 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           {items.length ? (
             section === "voices" ? (
@@ -317,8 +320,8 @@ function LibrarySheet({
 
   return (
     <div data-cine-library-sheet={card.id}>
-      <button type="button" className="mb-4 text-[10px] font-black uppercase tracking-[0.1em] text-white/45 hover:text-white" onClick={onBack}>Biblioteca</button>
-      <div className="grid gap-6 md:grid-cols-[minmax(0,280px)_1fr]">
+      <button type="button" className="ghost" onClick={onBack}>Cerrar</button>
+      <div className="sheet-side">
         <div>
           <Still src={master.assetId} label={card.name} />
           <div className="mt-2 text-[10px] font-black uppercase tracking-[0.1em] text-white/40">{STATUS_LABEL[card.libraryStatus || "draft"]}</div>
@@ -331,9 +334,23 @@ function LibrarySheet({
             onBlur={(event) => patch({ name: event.target.value.trim() || card.name })}
             className="text-lg font-semibold"
           />
+          {card.description ? <p className="note">{card.description}</p> : null}
+          {kind === "location" ? (
+            <label className="note">Interior o exterior
+              <select aria-label="Tipo de espacio" className="plain" value={card.type || "interior"} onChange={(event) => patch({ type: event.target.value })}>
+                <option value="interior">Interior</option>
+                <option value="exterior">Exterior</option>
+                <option value="natural">Natural</option>
+                <option value="urban">Urbano</option>
+                <option value="studio">Estudio</option>
+                <option value="abstract">Abstracto</option>
+                <option value="other">Otro</option>
+              </select>
+            </label>
+          ) : null}
           <div className="mt-4 flex flex-wrap gap-4 text-[10px] font-black uppercase tracking-[0.1em] text-white/60">
             <button type="button" onClick={() => onChange(approveLibraryEntity(data, kind, card.id))}>Aprobar</button>
-            <button type="button" onClick={() => onChange(lockLibraryEntity(data, kind, card.id, !locked))}>{locked ? "Desbloquear" : "Bloquear"}</button>
+            <button type="button" onClick={() => onChange(lockLibraryEntity(data, kind, card.id, !locked))}>{locked ? "Desbloquear" : "Proteger"}</button>
             <button type="button" onClick={onImport}>Importar</button>
             <button type="button" onClick={() => onChange(duplicateLibraryEntity(data, kind, card.id))}>Duplicar</button>
             {onGenerate && !locked ? (
@@ -437,7 +454,7 @@ function LibrarySheet({
           ) : null}
           <div className="mt-6 border-t border-white/10 pt-4">
             <button type="button" className="text-[10px] font-black uppercase tracking-[0.1em] text-white/45" onClick={() => setShowSheet((open) => !open)}>
-              {showSheet ? "Ocultar ficha" : "Ficha"}
+              {showSheet ? "Ocultar más datos" : "Más datos"}
             </button>
             {showSheet ? <div className="mt-4 grid gap-4">
               <TextInput aria-label="Alias" placeholder="Alias" defaultValue={(card.aliases ?? []).join(", ")} key={`${card.id}-alias`} onBlur={(event) => patch({ aliases: event.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} />
