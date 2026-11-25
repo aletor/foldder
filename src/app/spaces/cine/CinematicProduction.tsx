@@ -7,11 +7,14 @@ import {
   type CineBackground,
   type CineCharacter,
   type CineFrame,
+  type CineLookRef,
   type CineNodeData,
   type CineProp,
   type CineScene,
+  type CineVisualDirection,
 } from "../cine-types";
 import { getEffectiveCineFrameAsset } from "../cine-engine";
+import { assembleCineFrameRequest } from "../cine-frame-request";
 import { planChapterStoryboard, shotReadyForVideo, storyboardCostLabel, storyboardExportShots, storyboardJobs, type StoryboardJob } from "../cine-storyboard";
 import { storyboardPdf, storyboardZip } from "../cine-storyboard-export";
 
@@ -44,6 +47,10 @@ export function CinematicStoryboard({
   onArchive,
   onReplace,
   onReassignComposition,
+  direction,
+  looks = [],
+  onConfirmDirection,
+  onAssignLocation,
   props = [],
   reusable = [],
 }: {
@@ -66,6 +73,10 @@ export function CinematicStoryboard({
   onArchive?: (sceneIds: string[]) => void;
   onReplace?: (scene: CineScene, role: CineFrame["role"], assetId: string) => void;
   onReassignComposition?: (sceneId: string, targetId: string) => void;
+  direction?: CineVisualDirection;
+  looks?: CineLookRef[];
+  onConfirmDirection?: () => void;
+  onAssignLocation?: (sceneId: string, locationId: string) => void;
   props?: CineProp[];
   reusable?: NonNullable<CineNodeData["universe"]>["reusableReferences"];
 }) {
@@ -98,6 +109,13 @@ export function CinematicStoryboard({
   const index = scene ? visible.findIndex((item) => item.id === scene.id) : -1;
   const run = (jobs: StoryboardJob[]) => (onRunJobs ? onRunJobs(jobs) : onGeneratePending());
   const scheme = srcOf(scene?.compositionPanel?.assetId);
+  const frameRequest = scene && direction ? assembleCineFrameRequest({
+    characters,
+    backgrounds,
+    scenes: visible,
+    visualDirection: direction,
+    universe: { characters, locations: backgrounds, props, voices: [], lookRefs: looks, reusableReferences: reusable },
+  } as unknown as CineNodeData, scene, role) : null;
   const approvePicked = () => {
     const chosen = visible.filter((item) => picked.includes(item.id));
     const ready = chosen.filter((item) => srcOf(getEffectiveCineFrameAsset(item.frames[primary(item)])));
@@ -220,12 +238,36 @@ export function CinematicStoryboard({
             <div><dt>Cámara</dt><dd>{CINE_CAMERA_MOVEMENT_LABELS[scene.shot.cameraMovementType ?? "none"]}</dd></div>
             <div><dt>Personajes</dt><dd>{people}</dd></div>
             <div><dt>Localización</dt><dd>{place}</dd></div>
+            {scene && !scene.backgroundId && onAssignLocation ? (
+              <div><dt>Decorado</dt><dd>
+                <select aria-label="Asignar localización del plano" className="plain" value="" onChange={(event) => { if (event.target.value) onAssignLocation(scene.id, event.target.value); }}>
+                  <option value="">Elegir decorado</option>
+                  {backgrounds.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </dd></div>
+            ) : null}
             <div><dt>Locución</dt><dd>{scene.voiceOver || "—"}</dd></div>
             <div><dt>Continuidad</dt><dd>{scene.continuity?.link === "direct" ? "Sigue al plano anterior" : scene.continuity?.link === "scene_change" ? "Otro espacio" : scene.continuity?.link === "time_jump" ? "Salto temporal" : "Nueva acción"}</dd></div>
           </dl>
           {shotPlan?.doubts.map((doubt) => <p key={doubt} className="note">{doubt}</p>)}
           {shotPlan?.checks.map((check) => <p key={check} className="note">{check}</p>)}
           {shotPlan?.proposal ? <p className="note">{shotPlan.proposal}</p> : null}
+          {frameRequest ? (
+            <section>
+              <h3 style={{ margin: "12px 0 6px", fontFamily: '"Passion One", sans-serif', fontSize: 22, fontWeight: 400 }}>Referencias de este plano</h3>
+              {frameRequest.blocked ? <p className="note">{frameRequest.blocked}</p> : null}
+              <div className="thumbs">
+                {frameRequest.references.map((item) => (
+                  <figure key={item.id}>
+                    {srcOf(item.assetId) ? <img src={srcOf(item.assetId)} alt="" /> : <span className="missing">{item.label}</span>}
+                    <figcaption>{item.label} · {item.kind === "character" ? "Personaje" : item.kind === "location" ? "Decorado" : item.kind === "style" ? "Estilo" : item.kind === "composition" ? "Esquema" : item.kind === "prop" ? "Atrezo" : "Continuidad"}</figcaption>
+                  </figure>
+                ))}
+              </div>
+              {frameRequest.omitted.length ? <p className="note">No caben en la petición: {frameRequest.omitted.join(", ")}. La identidad se conserva.</p> : null}
+              {frameRequest.blocked?.includes("dirección") && onConfirmDirection ? <button type="button" className="primary" onClick={onConfirmDirection}>Usar las referencias como dirección</button> : null}
+            </section>
+          ) : null}
           {scene.referencePlan?.map((pick) => (
             <p key={pick.entityId} className="note">{pick.label} · {pick.reason}{pick.required ? " · imprescindible" : ""}{pick.included ? "" : " · fuera"} {!pick.required && onToggleReference ? <button type="button" className="text-btn" onClick={() => onToggleReference(scene.id, pick.entityId)}>{pick.included ? "Quitar" : "Usar"}</button> : null}</p>
           ))}

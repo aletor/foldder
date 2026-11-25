@@ -32,6 +32,7 @@ export type StoryboardShotPlan = {
   doubts: string[];
   checks: string[];
   references: CineReferencePick[];
+  overflow: string[];
   proposal?: string;
 };
 
@@ -53,6 +54,7 @@ type Library = {
   locations: CineNodeData["backgrounds"];
   props: CineProp[];
   reusable: NonNullable<CineNodeData["universe"]>["reusableReferences"];
+  looks: NonNullable<CineNodeData["universe"]>["lookRefs"];
 };
 
 function fold(value: string): string {
@@ -65,6 +67,7 @@ function libraryOf(data: CineNodeData): Library {
     locations: data.universe?.locations?.length ? data.universe.locations : data.backgrounds,
     props: data.universe?.props ?? [],
     reusable: data.universe?.reusableReferences ?? [],
+    looks: data.universe?.lookRefs ?? [],
   };
 }
 
@@ -181,20 +184,26 @@ function referenceText(item: { classification?: string; note?: string }): string
   return fold(`${item.classification || ""} ${item.note || ""}`);
 }
 
+function isCollectiveReference(item: { classification?: string; note?: string }): boolean {
+  return /colectiv|varios personajes|hoja conjunta|grupo de personajes/.test(referenceText(item));
+}
+
 function characterAsset(character: CineCharacter, shot: CineShot): { assetId?: string; reason: string; versionId?: string } {
-  const refs = character.references ?? [];
+  const refs = (character.references ?? []).filter((item) => item.assetId && !isCollectiveReference(item));
   const action = fold(`${shot.action || ""} ${shot.cameraDescription || ""}`);
-  const face = refs.find((item) => item.assetId && /rostro|cara|expres|facial/.test(referenceText(item)));
-  const body = refs.find((item) => item.assetId && /cuerpo|proporc|entero|figura|frontal/.test(referenceText(item)) && !/perfil|espalda|textura/.test(referenceText(item)));
-  const profile = refs.find((item) => item.assetId && /perfil/.test(referenceText(item)));
-  const back = refs.find((item) => item.assetId && /espalda/.test(referenceText(item)));
+  const face = refs.find((item) => /rostro|cara|expres|facial/.test(referenceText(item)));
+  const body = refs.find((item) => /cuerpo|proporc|entero|figura|frontal/.test(referenceText(item)) && !/perfil|espalda|textura/.test(referenceText(item)));
+  const profile = refs.find((item) => /perfil/.test(referenceText(item)));
+  const back = refs.find((item) => /espalda/.test(referenceText(item)));
   const master = libraryMaster(character);
+  const masterIsCollective = (character.references ?? []).some((item) => item.assetId === master.assetId && isCollectiveReference(item));
   const close = shot.shotType === "closeup" || shot.shotType === "extreme_closeup" || shot.shotType === "detail";
   const wide = shot.shotType === "wide" || shot.shotType === "extreme_wide";
   if (/perfil/.test(action) && profile?.assetId) return { assetId: profile.assetId, reason: "El plano pide el perfil", versionId: profile.versionId };
   if (/espalda|de espaldas/.test(action) && back?.assetId) return { assetId: back.assetId, reason: "El plano pide la espalda", versionId: back.versionId };
   if (close && face?.assetId) return { assetId: face.assetId, reason: "Primer plano: referencia del rostro", versionId: face.versionId };
   if (wide && body?.assetId) return { assetId: body.assetId, reason: "Plano entero: proporciones y vestuario", versionId: body.versionId };
+  if (masterIsCollective && refs[0]?.assetId) return { assetId: refs[0].assetId, reason: "Referencia individual. La hoja colectiva no sustituye la identidad.", versionId: refs[0].versionId };
   return { assetId: master.assetId, reason: "Identidad maestra", versionId: versionFor(master.assetId, character.versions) };
 }
 
@@ -217,7 +226,7 @@ function locationAsset(scene: CineScene, library: Library): { assetId?: string; 
   };
 }
 
-function selectReferences(scene: CineScene, previous: CineScene | undefined, link: CineContinuityLink, library: Library): { picks: CineReferencePick[]; checks: string[] } {
+function selectReferences(scene: CineScene, previous: CineScene | undefined, link: CineContinuityLink, library: Library): { picks: CineReferencePick[]; checks: string[]; overflow: string[] } {
   const checks: string[] = [];
   const required: CineReferencePick[] = scene.characters.map((id) => {
     const character = library.characters.find((item) => item.id === id);
@@ -258,7 +267,21 @@ function selectReferences(scene: CineScene, previous: CineScene | undefined, lin
       entityKind: "look",
       assetId: scene.compositionPanel.assetId,
       label: "Esquema original",
-      reason: "Composición del storyboard importado. No es el fotograma.",
+      reason: "Composición del storyboard importado. No sustituye la identidad ni la estética.",
+      required: false,
+      included: true,
+    });
+  }
+  const style = library.looks.find((item) => libraryMaster(item).assetId);
+  const styleAsset = style ? libraryMaster(style) : undefined;
+  if (style && styleAsset?.assetId && !required.some((pick) => pick.assetId === styleAsset.assetId)) {
+    optional.splice(Math.min(1, optional.length), 0, {
+      entityId: style.id,
+      entityKind: "look",
+      assetId: styleAsset.assetId,
+      versionId: versionFor(styleAsset.assetId, style.versions),
+      label: style.name || "Estilo",
+      reason: "Dirección visual del universo",
       required: false,
       included: true,
     });
@@ -313,7 +336,7 @@ function selectReferences(scene: CineScene, previous: CineScene | undefined, lin
   if (dropped.some((item) => item.entityId.startsWith("composition:"))) {
     checks.push("El esquema original no cabe como imagen. La composición queda descrita en el texto.");
   }
-  return { picks: [...required, ...kept], checks };
+  return { picks: [...required, ...kept], checks, overflow: dropped.map((item) => item.label) };
 }
 
 function proposalFor(scene: CineScene, library: Library): string | undefined {
@@ -333,7 +356,7 @@ export function planChapterStoryboard(data: CineNodeData, scenes = data.scenes):
     const previous = ordered[index - 1];
     const link = linkBetween(previous, scene);
     const slots = proposeFrameSlots(scene);
-    const { picks, checks } = selectReferences(scene, previous, link, library);
+    const { picks, checks, overflow } = selectReferences(scene, previous, link, library);
     const doubts = [...(markDoubt.get(scene.id) ?? [])];
     const cup = cupDoubt(previous, scene, link);
     if (cup) doubts.push(cup);
@@ -348,6 +371,7 @@ export function planChapterStoryboard(data: CineNodeData, scenes = data.scenes):
       doubts,
       checks,
       references: picks,
+      overflow: overflow,
       proposal: proposalFor(scene, library),
     };
   });

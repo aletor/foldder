@@ -20,6 +20,7 @@ import {
   type CineVisualDirection,
 	  type CineVideoPlan,
 	  makeCineId,
+    createEmptyCineNodeData,
 	} from "./cine-types";
 import { applyLibraryImageResult } from "./cine-library";
 import type { MediaListGroup, MediaListItem, MediaListOutput, MediaListOutputStatus } from "./media-list-output";
@@ -1223,21 +1224,24 @@ export function getEffectiveSceneVisualDirection(data: CineNodeData, scene?: Cin
 }
 
 export function buildCineVisualDirectionPrompt(visualDirection: CineVisualDirection): string {
+  const factory = createEmptyCineNodeData().visualDirection;
   const approved = visualDirection.globalStylePrompt?.trim() || "";
-  const illustrated = /plastilin|stop[- ]?motion|animaci|ilustrac/i.test(approved);
-  const factoryStyle = illustrated && visualDirection.visualStyle === "naturalistic_realistic";
-  const factoryGrade = illustrated && visualDirection.colorGrading === "film_emulation_kodak_fuji";
+  const styleChosen = visualDirection.visualStyle !== factory.visualStyle;
+  const gradeChosen = visualDirection.colorGrading !== factory.colorGrading;
+  const lightChosen = visualDirection.lightingStyle !== factory.lightingStyle;
+  const realismChosen = visualDirection.realismLevel !== factory.realismLevel;
   return [
     line("Production type", CINE_MODE_LABELS[visualDirection.mode]),
     line("Aspect ratio", visualDirection.aspectRatio),
-    line("Visual style", factoryStyle ? approved : `${CINE_VISUAL_STYLE_LABELS[visualDirection.visualStyle]}. ${CINE_VISUAL_STYLE_PROMPTS[visualDirection.visualStyle]}`),
-    line("Color grading", factoryGrade ? undefined : `${CINE_COLOR_GRADING_LABELS[visualDirection.colorGrading]}. ${CINE_COLOR_GRADING_PROMPTS[visualDirection.colorGrading]}`),
-    line("Lighting", `${CINE_LIGHTING_STYLE_LABELS[visualDirection.lightingStyle]}. ${CINE_LIGHTING_STYLE_PROMPTS[visualDirection.lightingStyle]}`),
-    line("Realism level", visualDirection.realismLevel),
-    line("Global style note", visualDirection.globalStylePrompt),
-    line("Tone", visualDirection.tone),
-    line("Pacing", visualDirection.pacing),
-    line("Camera style", visualDirection.cameraStyle),
+    styleChosen ? line("Visual style", `${CINE_VISUAL_STYLE_LABELS[visualDirection.visualStyle]}. ${CINE_VISUAL_STYLE_PROMPTS[visualDirection.visualStyle]}`) : null,
+    gradeChosen ? line("Color grading", `${CINE_COLOR_GRADING_LABELS[visualDirection.colorGrading]}. ${CINE_COLOR_GRADING_PROMPTS[visualDirection.colorGrading]}`) : null,
+    lightChosen ? line("Lighting", `${CINE_LIGHTING_STYLE_LABELS[visualDirection.lightingStyle]}. ${CINE_LIGHTING_STYLE_PROMPTS[visualDirection.lightingStyle]}`) : null,
+    realismChosen ? line("Realism level", visualDirection.realismLevel) : null,
+    approved ? `Approved art direction: ${approved}` : null,
+    approved || styleChosen ? "Match the medium, materials, proportions, textures and finish of the attached references. Do not replace that visual world with a different one." : null,
+    line("Tone", visualDirection.tone !== factory.tone ? visualDirection.tone : undefined),
+    line("Pacing", visualDirection.pacing !== factory.pacing ? visualDirection.pacing : undefined),
+    line("Camera style", visualDirection.cameraStyle !== factory.cameraStyle ? visualDirection.cameraStyle : undefined),
   ].filter((item): item is string => Boolean(item)).join("\n");
 }
 

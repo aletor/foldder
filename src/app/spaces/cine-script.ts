@@ -1,5 +1,6 @@
 import { proposalPages, readProductionDocument } from "./cine-script-structure";
 import { attachCompositionPanels } from "./cine-composition";
+import { resolveScenePlace } from "./cine-frame-request";
 import { analyzeCineScript } from "./cine-engine";
 import { applyChapterAnalysis, createCineChapter, updateCineChapter } from "./cine-chapters";
 import { createLibraryEntity, importLibraryImages } from "./cine-library";
@@ -338,13 +339,17 @@ function associateMentions(data: CineNodeData, scenes: CineScene[], drafts: Draf
         found.set(key, current);
       }
     }
-    return {
+    const draftScene = {
       ...scene,
       characters,
       backgroundId,
       propIds,
       document: { ...scene.document, locationZone: zone || scene.document?.locationZone },
     };
+    const place = draftScene.backgroundId ? null : resolveScenePlace(data, draftScene);
+    return place
+      ? { ...draftScene, backgroundId: place.locationId, document: { ...draftScene.document, locationZone: place.zone ?? draftScene.document?.locationZone } }
+      : draftScene;
   });
   const associations = [...found.values()];
   const mentions: CineUnresolvedMention[] = associations

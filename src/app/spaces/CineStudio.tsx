@@ -106,6 +106,7 @@ import { StudioNodePortal } from "./studio-node/studio-node-architecture";
 import { CineProductionChoice } from "./cine/CineProductionChoice";
 import { CineSeriesStudio } from "./cine/CineSeriesStudio";
 import { CinematicStoryboard, CinematicVideo } from "./cine/CinematicProduction";
+import { assembleCineFrameRequest, artDirectionFromReferences } from "./cine-frame-request";
 import { applyStoryboardDirection, storyboardJobBlocked, toggleStoryboardReference, type StoryboardJob } from "./cine-storyboard";
 import { moveCompositionPanel } from "./cine-composition";
 import { chooseCineSeriesProduction, commitCineIndividualProduction, convertCineIndividualToSeries } from "./cine-series-setup";
@@ -187,6 +188,7 @@ export type CineStudioProps = {
   onCommitAnalysis?: (analysis: CineAnalysisResult) => void;
   sceneBlocked?: (scene: CineScene) => string | null;
   onSaveApprovedFrame?: (scene: CineScene, role: CineFrame["role"]) => void;
+  onConfirmArtDirection?: () => void;
   scriptMode?: "literary" | "technical" | "mixed";
   onInterpretTechnical?: () => void;
   cinematicTab?: "storyboard" | "output";
@@ -955,6 +957,7 @@ export function CineStudio({
   onCommitAnalysis,
   sceneBlocked,
   onSaveApprovedFrame,
+  onConfirmArtDirection,
   scriptMode = "literary",
   onInterpretTechnical,
   cinematicTab,
@@ -1456,32 +1459,45 @@ export function CineStudio({
 
   const generateImageInCine = useCallback(async (session: Omit<CineImageStudioSession, "nanoNodeId">, targetKey: string, _baseData?: CineNodeData): Promise<CineNodeData | null> => {
     if (generatingTarget) return null;
+    const scene = session.kind === "frame" && session.sceneId ? viewRef.current.scenes.find((item) => item.id === session.sceneId) : undefined;
+    const request = scene && session.frameRole && session.mode !== "edit" ? assembleCineFrameRequest(viewRef.current, scene, session.frameRole) : null;
+    if (request?.blocked) {
+      setGenerationMessage(request.blocked);
+      return null;
+    }
+    if (request?.suggestedLocationId && scene) {
+      const placed = {
+        ...viewRef.current,
+        scenes: viewRef.current.scenes.map((item) => item.id === scene.id ? {
+          ...item,
+          backgroundId: request.suggestedLocationId,
+          document: { ...item.document, locationZone: request.suggestedZone ?? item.document?.locationZone },
+        } : item),
+      };
+      publish(updated(placed));
+    }
     if (session.kind === "frame") patchFrameStatus(session, "generating");
     setGeneratingTarget(targetKey);
     setGenerationMessage("Generando imagen 2K...");
     try {
-      const rawReferenceImages = Array.from(
-        new Set([
-          ...(session.metadata?.referenceAssetIds ?? []),
-          ...(session.brandStyleImageUrls ?? []),
-          session.sourceAssetId,
-        ].filter((item): item is string => Boolean(item))),
-      );
-      const referenceKeys = Array.from(
-        new Set([
-          ...(session.metadata?.referenceAssetS3Keys ?? []),
-          session.sourceS3Key,
-          ...rawReferenceImages.map((item) => resolveCineS3Key(item)),
-        ].filter((item): item is string => Boolean(item))),
-      );
-      const signedReferences = (await Promise.all(referenceKeys.map((key) => presignCineS3Key(key))))
-        .filter((item): item is string => Boolean(item));
+      const planned = request?.references ?? [];
+      const rawReferenceImages = planned.length
+        ? planned.map((item) => item.assetId).filter((item): item is string => Boolean(item))
+        : Array.from(new Set([...(session.metadata?.referenceAssetIds ?? []), ...(session.brandStyleImageUrls ?? []), session.sourceAssetId].filter((item): item is string => Boolean(item))));
+      const referenceKeys = planned.length
+        ? planned.map((item) => item.s3Key || resolveCineS3Key(item.assetId)).filter((item): item is string => Boolean(item))
+        : Array.from(new Set([...(session.metadata?.referenceAssetS3Keys ?? []), session.sourceS3Key, ...rawReferenceImages.map((item) => resolveCineS3Key(item))].filter((item): item is string => Boolean(item))));
+      const signedPairs = await Promise.all(referenceKeys.map(async (key) => ({ key, url: await presignCineS3Key(key) })));
+      const signedReferences = signedPairs.map((item) => item.url).filter((item): item is string => Boolean(item));
       const directReferences = rawReferenceImages.filter((item) => isDirectGeminiReference(item));
       const referenceImages = Array.from(new Set([...signedReferences, ...directReferences])).slice(0, 4);
+      const missingFile = planned.find((item) => item.required && !directReferences.includes(item.assetId || "") && !(item.s3Key && signedPairs.some((pair) => pair.key === item.s3Key && pair.url)));
+      if (missingFile) throw new Error(`No se ha podido cargar la referencia de ${missingFile.label}. La generación se ha detenido.`);
+      const sentPrompt = request?.prompt || session.prompt;
       setGenerationMessage("Confirma el coste para empezar.");
       const result = await geminiGenerateWithServerProgress(
         {
-          prompt: session.prompt,
+          prompt: sentPrompt,
           images: referenceImages,
           aspect_ratio: viewRef.current.visualDirection.aspectRatio,
           resolution: "2k",
@@ -1501,13 +1517,13 @@ export function CineStudio({
             assetId: result.output,
             s3Key: result.key,
             mode: "generate",
-            prompt: session.prompt,
+            prompt: sentPrompt,
             negativePrompt: session.negativePrompt,
           })
         : applyCineImageStudioResult(latest, { ...session, nanoNodeId: "" }, {
             assetId: result.output,
             s3Key: result.key,
-            promptUsed: session.prompt,
+            promptUsed: sentPrompt,
             negativePromptUsed: session.negativePrompt,
             mode: "generate",
           });
@@ -1953,6 +1969,14 @@ export function CineStudio({
                 onChange(next);
               }}
               sceneBlocked={(scene) => chapterSceneBlocked(rootRef.current, activeChapterId, scene)}
+              onConfirmArtDirection={() => {
+                const root = rootRef.current;
+                const current = root.universe?.visualDirection ?? root.visualDirection;
+                const visualDirection = { ...current, globalStylePrompt: artDirectionFromReferences() };
+                const next = { ...root, visualDirection, universe: root.universe ? { ...root.universe, visualDirection } : root.universe };
+                rootRef.current = next;
+                onChange(next);
+              }}
               onSaveApprovedFrame={(scene, role) => {
                 const frame = scene.frames[role];
                 const assetId = frame?.approvedImageAssetId || frame?.editedImageAssetId || frame?.imageAssetId;
@@ -2064,6 +2088,13 @@ export function CineStudio({
                 }),
               }))}
               onReassignComposition={(sceneId, targetId) => mutations.commit((draft) => ({ ...draft, scenes: moveCompositionPanel(draft.scenes, sceneId, targetId) }))}
+              direction={safeData.visualDirection}
+              looks={safeData.universe?.lookRefs ?? []}
+              onConfirmDirection={onConfirmArtDirection}
+              onAssignLocation={(sceneId, locationId) => mutations.commit((draft) => ({
+                ...draft,
+                scenes: draft.scenes.map((scene) => scene.id === sceneId ? { ...scene, backgroundId: locationId } : scene),
+              }))}
               props={safeData.universe?.props ?? []}
               reusable={safeData.universe?.reusableReferences ?? []}
             />
