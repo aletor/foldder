@@ -1439,6 +1439,7 @@ export function buildCineFramePrompt(args: {
     background ? line("Textures", background.textures) : null,
     background?.zones?.length ? line("Known zones", background.zones.map((zone) => zone.name).join(", ")) : null,
     zoneLine(background, scene),
+    scene.compositionPanel ? "COMPOSITION SKETCH: an imported storyboard panel guides framing and placement only. Do not reproduce its line drawing, and do not treat it as the finished frame." : null,
     "",
     ...continuityLines(args.data, scene, args.frameRole),
     "CONTINUITY RULES",

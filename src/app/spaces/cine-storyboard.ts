@@ -252,6 +252,17 @@ function selectReferences(scene: CineScene, previous: CineScene | undefined, lin
       });
     }
   }
+  if (scene.compositionPanel?.assetId) {
+    optional.push({
+      entityId: `composition:${scene.id}`,
+      entityKind: "look",
+      assetId: scene.compositionPanel.assetId,
+      label: "Esquema original",
+      reason: "Composición del storyboard importado. No es el fotograma.",
+      required: false,
+      included: true,
+    });
+  }
   for (const prop of library.props) {
     if (!fold(textOf(scene)).includes(fold(prop.name))) continue;
     const asset = libraryMaster(prop);
@@ -299,6 +310,9 @@ function selectReferences(scene: CineScene, previous: CineScene | undefined, lin
   const kept = optional.slice(0, room).map((item) => ({ ...item, included: true }));
   const dropped = optional.slice(room);
   if (dropped.length) checks.push(`No caben ${dropped.map((item) => item.label).join(", ")} en las ${STORYBOARD_REFERENCE_CAP} referencias. Las identidades se conservan.`);
+  if (dropped.some((item) => item.entityId.startsWith("composition:"))) {
+    checks.push("El esquema original no cabe como imagen. La composición queda descrita en el texto.");
+  }
   return { picks: [...required, ...kept], checks };
 }
 

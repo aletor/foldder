@@ -135,7 +135,7 @@ async function convertPdfJsImageToPng(
  */
 export async function extractPdfDocumentImagesWithPlacement(
   buffer: Buffer,
-  options: { dpi: number; maxPages?: number; maxImages?: number },
+  options: { dpi: number; maxPages?: number; maxImages?: number; pages?: number[] },
 ): Promise<PdfDocumentImagePlacement[]> {
   const dpi = options.dpi;
   const scale = dpi / 72;
@@ -156,7 +156,9 @@ export async function extractPdfDocumentImagesWithPlacement(
 
   try {
     const pageLimit = Math.min(pdf.numPages, maxPages);
+    const onlyPages = options.pages?.length ? new Set(options.pages) : null;
     for (let pageNumber = 1; pageNumber <= pageLimit && out.length < maxImages; pageNumber += 1) {
+      if (onlyPages && !onlyPages.has(pageNumber)) continue;
       const page = await pdf.getPage(pageNumber);
       const viewport = page.getViewport({ scale: 1 });
       const pageHeightPt = viewport.height;

@@ -144,6 +144,19 @@ export type CineContinuityMoment = {
 
 export type CineContinuityLink = "direct" | "scene_change" | "time_jump" | "new_action";
 
+/** Viñeta del storyboard original. No es un fotograma generado ni una imagen aprobada. */
+export type CineCompositionPanel = {
+  assetId: string;
+  page: number;
+  panel: number;
+  shotNumber: string;
+  documentName: string;
+  proposalTitle?: string;
+  chapterTitle?: string;
+  width?: number;
+  height?: number;
+};
+
 export type CineReferencePick = {
   entityId: string;
   entityKind: "character" | "location" | "prop" | "frame" | "look" | "reusable";
@@ -704,6 +717,10 @@ export type CineScene = {
   pinnedReferences?: CinePinnedReference[];
   /** Referencias elegidas para generar este plano. El inspector puede quitar las que no son imprescindibles. */
   referencePlan?: CineReferencePick[];
+  /** Esquema importado del documento. No sustituye al fotograma. */
+  compositionPanel?: CineCompositionPanel;
+  /** Fuera del tablero, conservando fotogramas y versiones. */
+  archived?: boolean;
   video?: CineVideoPlan;
   /** Tramos generados cuando la duración editorial no cabe en un solo clip. */
   videoSegments?: CineVideoPlan[];
@@ -793,6 +810,8 @@ export type CineScriptDocument = {
   /** PDF ya subido. Sin esta clave no hay lectura visual: el escaneo existente exige un archivo en almacenamiento. */
   stagedS3Key?: string;
   importedAt?: string;
+  /** Viñetas recortadas en local. No son fotogramas. */
+  compositionPanels?: CineCompositionPanel[];
 };
 
 export type CineTimingIssue = {
@@ -899,6 +918,14 @@ export type CineNodeData = {
   /** Presente solo mientras un nodo nuevo no ha elegido individual o serie. */
   productionChoice?: "pending";
   seriesTitle?: string;
+  seriesDescription?: string;
+  /** Portada elegida por el usuario. No se genera sola. */
+  coverAssetId?: string;
+  studioPlace?: {
+    screen: "home" | "chapter" | "direction" | "characters" | "locations" | "props" | "voices" | "references" | "import";
+    chapterId?: string;
+    surface?: "script" | "storyboard" | "video";
+  };
   sourceScript?: {
     nodeId?: string;
     text: string;
@@ -1657,6 +1684,36 @@ function normalizeShotDocument(raw: unknown): CineShotDocument {
   };
 }
 
+function normalizeStudioPlace(raw: unknown): CineNodeData["studioPlace"] | undefined {
+  const row = asRecord(raw);
+  const screen = asString(row.screen);
+  const screens = new Set(["home", "chapter", "direction", "characters", "locations", "props", "voices", "references", "import"]);
+  if (!screens.has(screen)) return undefined;
+  const surface = asString(row.surface);
+  return {
+    screen: screen as NonNullable<CineNodeData["studioPlace"]>["screen"],
+    ...(asString(row.chapterId) ? { chapterId: asString(row.chapterId) } : {}),
+    ...(surface === "script" || surface === "storyboard" || surface === "video" ? { surface } : {}),
+  };
+}
+
+function normalizeCompositionPanel(raw: unknown): CineCompositionPanel | undefined {
+  const row = asRecord(raw);
+  const assetId = asString(row.assetId);
+  if (!assetId || typeof row.page !== "number" || typeof row.panel !== "number") return undefined;
+  return {
+    assetId,
+    page: row.page,
+    panel: row.panel,
+    shotNumber: asString(row.shotNumber),
+    documentName: asString(row.documentName),
+    ...(asString(row.proposalTitle) ? { proposalTitle: asString(row.proposalTitle) } : {}),
+    ...(asString(row.chapterTitle) ? { chapterTitle: asString(row.chapterTitle) } : {}),
+    ...(typeof row.width === "number" ? { width: row.width } : {}),
+    ...(typeof row.height === "number" ? { height: row.height } : {}),
+  };
+}
+
 function normalizeAssociations(raw: unknown): CineAssociation[] {
   if (!Array.isArray(raw)) return [];
   const kinds = new Set(["character", "location", "zone", "prop", "voice", "reference"]);
@@ -1712,6 +1769,9 @@ function normalizeScriptDocuments(raw: unknown): CineScriptDocument[] {
       ...(row.needsVisualAnalysis ? { needsVisualAnalysis: true } : {}),
       ...(asString(row.stagedS3Key) ? { stagedS3Key: asString(row.stagedS3Key) } : {}),
       importedAt: asString(row.importedAt) || undefined,
+      ...(Array.isArray(row.compositionPanels)
+        ? { compositionPanels: row.compositionPanels.flatMap((item) => { const panel = normalizeCompositionPanel(item); return panel ? [panel] : []; }) }
+        : {}),
     }];
   });
 }
@@ -1955,6 +2015,8 @@ export function normalizeCineData(raw: unknown): CineNodeData {
           ...(normalizeShotContinuity(scene.continuity) ? { continuity: normalizeShotContinuity(scene.continuity) } : {}),
           ...(normalizePinnedReferences(scene.pinnedReferences) ? { pinnedReferences: normalizePinnedReferences(scene.pinnedReferences) } : {}),
           ...(normalizeReferencePlan(scene.referencePlan) ? { referencePlan: normalizeReferencePlan(scene.referencePlan) } : {}),
+          ...(normalizeCompositionPanel(scene.compositionPanel) ? { compositionPanel: normalizeCompositionPanel(scene.compositionPanel) } : {}),
+          ...(scene.archived === true ? { archived: true } : {}),
           video: normalizeVideoPlan(scene.video),
           ...(Array.isArray(scene.videoSegments) ? { videoSegments: scene.videoSegments.map((item) => normalizeVideoPlan(item)) } : {}),
           ...(normalizeApprovals(scene.approvals) ? { approvals: normalizeApprovals(scene.approvals) } : {}),
@@ -1972,6 +2034,9 @@ export function normalizeCineData(raw: unknown): CineNodeData {
     productionMode: row.productionMode === "series" ? "series" : "single",
     ...(row.productionChoice === "pending" ? { productionChoice: "pending" as const } : {}),
     ...(asString(row.seriesTitle).trim() ? { seriesTitle: asString(row.seriesTitle).trim() } : {}),
+    ...(asString(row.seriesDescription).trim() ? { seriesDescription: asString(row.seriesDescription).trim() } : {}),
+    ...(asString(row.coverAssetId) ? { coverAssetId: asString(row.coverAssetId) } : {}),
+    ...(normalizeStudioPlace(row.studioPlace) ? { studioPlace: normalizeStudioPlace(row.studioPlace) } : {}),
     manualScript: asString(row.manualScript),
     sourceScript: sourceScript.text
       ? {

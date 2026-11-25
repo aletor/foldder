@@ -21,6 +21,7 @@ import {
 } from "../cine-chapters";
 import { canRevertCineSeries, renameActiveCineChapter, renameCineSeries, revertCineSeriesToIndividual, selectCineChapter } from "../cine-series-setup";
 import { getEffectiveCineFrameAsset } from "../cine-engine";
+import { productionIssues } from "../cine-composition";
 import { CineChapterScriptPanel, documentFromFile, ScriptProposalPicker } from "./CineChapterScriptPanel";
 import { installSelectedProposals } from "../cine-script";
 import { readProductionDocument } from "../cine-script-structure";
@@ -105,10 +106,12 @@ export function CineSeriesStudio({
   const latestProposal = [...(data.universe?.importProposals ?? [])].reverse().find((proposal) => proposal.status !== "discarded");
   const pendingItems = latestProposal?.items.filter((item) => item.assetId && item.disposition !== "discard" && !itemWasAnalyzed(item)) ?? [];
   const pendingScope = universeVisionScope(pendingItems.length);
-  const [screen, setScreen] = useState<Screen>(libraryFocus ? (libraryFocus.section === "direction" ? "direction" : libraryFocus.section) : pendingImport ? "import" : "home");
-  const [chapterSurface, setChapterSurface] = useState<ChapterSurface>("storyboard");
+  const [screen, setScreen] = useState<Screen>(libraryFocus ? (libraryFocus.section === "direction" ? "direction" : libraryFocus.section) : pendingImport ? "import" : data.studioPlace?.screen ?? "home");
+  const [chapterSurface, setChapterSurface] = useState<ChapterSurface>(data.studioPlace?.surface ?? "storyboard");
   const [navOpen, setNavOpen] = useState(true);
   const [seriesTitle, setSeriesTitle] = useState(data.seriesTitle || "Serie");
+  const [seriesDescription, setSeriesDescription] = useState(data.seriesDescription || "");
+  const [saveLabel, setSaveLabel] = useState("");
   const [chapterTitle, setChapterTitle] = useState(active?.title || "");
   const [menu, setMenu] = useState(false);
   const [deleteChapterId, setDeleteChapterId] = useState<string | null>(null);
@@ -123,8 +126,27 @@ export function CineSeriesStudio({
   const universeFileRef = useRef<HTMLInputElement>(null);
   const dataRef = useRef(data);
   dataRef.current = data;
+  const issues = productionIssues(data);
+  useEffect(() => {
+    const onSave = (event: Event) => {
+      const detail = (event as CustomEvent<{ state?: string; message?: string }>).detail;
+      if (detail?.state === "saving") setSaveLabel("Guardando");
+      else if (detail?.state === "saved" || detail?.state === "idle") setSaveLabel("Guardado");
+      else if (detail?.state) setSaveLabel(detail.message || "No se ha guardado");
+    };
+    window.addEventListener("foldder-save-health", onSave);
+    return () => window.removeEventListener("foldder-save-health", onSave);
+  }, []);
+  useEffect(() => {
+    const current = dataRef.current;
+    const chapterId = readActiveCineChapter(current)?.id;
+    const place = current.studioPlace;
+    if (place?.screen === screen && place.chapterId === chapterId && place.surface === chapterSurface) return;
+    onChange({ ...current, studioPlace: { screen, chapterId, surface: chapterSurface } });
+  }, [chapterSurface, onChange, screen]);
   const reversible = canRevertCineSeries(data);
-  const cover = srcOf(libraryMaster(data.universe?.locations[0] ?? { references: [] }).assetId)
+  const cover = srcOf(data.coverAssetId)
+    || srcOf(libraryMaster(data.universe?.locations[0] ?? { references: [] }).assetId)
     || srcOf(libraryMaster(data.universe?.characters[0] ?? { references: [] }).assetId)
     || sceneStill(chapters[0]?.scenes[0]);
 
@@ -330,6 +352,7 @@ export function CineSeriesStudio({
         <span className="mark">Cine</span>
         <input data-cine-series-title aria-label="Nombre de la serie" value={seriesTitle} onChange={(event) => setSeriesTitle(event.target.value)} onBlur={commitSeriesTitle} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
         <span className="spacer" />
+        <span className="note" data-cine-save-state>{saveLabel}</span>
         {reversible ? <button type="button" className="text-btn" data-cine-revert onClick={() => setRevertOpen(true)}>Individual</button> : null}
         <button type="button" className="icon" aria-label="Cerrar estudio" onClick={onClose}><Icon name="close" /></button>
       </header>
@@ -393,7 +416,7 @@ export function CineSeriesStudio({
                     <span className="hero-copy">
                       <p className="kicker">Serie · {data.universe?.visualDirection?.aspectRatio || data.visualDirection.aspectRatio}</p>
                       <h1>{seriesTitle || "Serie"}</h1>
-                      <p>{plural(counts.characters, "personaje", "personajes")} · {plural(counts.locations, "localización", "localizaciones")} · {plural(counts.props, "objeto", "objetos")} · {plural(chapters.length, "capítulo", "capítulos")}</p>
+                      <p>{data.seriesDescription || `${plural(counts.characters, "personaje", "personajes")} · ${plural(counts.locations, "localización", "localizaciones")} · ${plural(counts.props, "objeto", "objetos")} · ${plural(chapters.length, "capítulo", "capítulos")}`}</p>
                       {chapters[0] ? <span className="primary">Continuar producción</span> : null}
                     </span>
                   </button>
@@ -409,6 +432,35 @@ export function CineSeriesStudio({
                       );
                     })}
                   </div>
+                  <label className="note">Descripción
+                    <input aria-label="Descripción de la producción" value={seriesDescription} onChange={(event) => setSeriesDescription(event.target.value)} onBlur={() => { if ((data.seriesDescription || "") !== seriesDescription.trim()) onChange({ ...data, seriesDescription: seriesDescription.trim() }); }} style={{ display: "block", width: "min(640px, 100%)", background: "transparent", border: 0, borderBottom: "1px solid #252525" }} />
+                  </label>
+                  <label className="ghost">Cambiar portada
+                    <input aria-label="Cambiar portada" type="file" accept="image/*" className="is-hidden" onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => onChange({ ...dataRef.current, coverAssetId: String(reader.result || "") });
+                      reader.readAsDataURL(file);
+                    }} />
+                  </label>
+                  {issues.length ? (
+                    <section>
+                      <h2>Pendientes</h2>
+                      {issues.slice(0, 8).map((issue) => (
+                        <button type="button" key={issue.id} className="text-btn" onClick={() => {
+                          if ((issue.surface === "script" || issue.surface === "storyboard") && issue.chapterId) {
+                            if (readActiveCineChapter(data)?.id !== issue.chapterId) onChange(selectCineChapter(data, issue.chapterId));
+                            setChapterSurface(issue.surface);
+                            setScreen("chapter");
+                            return;
+                          }
+                          if (issue.surface === "characters" || issue.surface === "locations" || issue.surface === "props") setScreen(issue.surface);
+                        }}>{issue.tone === "block" ? "Bloqueo" : "Aviso"} · {issue.text}</button>
+                      ))}
+                    </section>
+                  ) : null}
                   <div className="row">
                     <button type="button" className="primary" onClick={() => scriptFileRef.current?.click()}>Importar guiones</button>
                     <button type="button" className="ghost" onClick={openUniverseFile}>Importar referencias</button>
@@ -453,7 +505,7 @@ export function CineSeriesStudio({
                 <button type="button" aria-current={chapterSurface === "storyboard" ? "page" : undefined} onClick={() => setChapterSurface("storyboard")}>Storyboard</button>
                 <button type="button" aria-current={chapterSurface === "video" ? "page" : undefined} onClick={() => setChapterSurface("video")}>Vídeo</button>
               </div>
-              {chapterSurface === "script" ? <CineChapterScriptPanel data={data} onChange={onChange} /> : null}
+              {chapterSurface === "script" ? <CineChapterScriptPanel data={data} onChange={onChange} onGenerate={onGenerate} /> : null}
               {chapterSurface !== "script" && !(active.scenes.length && (active.script.scriptMode !== "technical" || active.approvals.planning === "approved")) ? (
                 <p className="note">Confirma la planificación antes de generar. Una lectura incompleta no abre imágenes ni vídeo.</p>
               ) : (

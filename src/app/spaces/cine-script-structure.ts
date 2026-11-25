@@ -252,6 +252,13 @@ export function readProductionDocument(document: Pick<CineScriptDocument, "pages
   };
 }
 
+function presentNames(value: string): string {
+  return value
+    .replace(/desde la posici[oó]n de [^.,]{0,32}/gi, " ")
+    .replace(/vist[oa]s? desde[^.]{0,48}/gi, " ")
+    .replace(/desde (?:la |el )?(?:mesa|puesto) de [^.,]{0,32}/gi, " ");
+}
+
 export function proposalPages(document: CineScriptDocument, proposal: ProductionProposal): CineScriptPage[] {
   const wanted = new Set(proposal.pages);
   return document.pages.filter((page) => wanted.has(page.index)).map((page) => {
@@ -261,7 +268,7 @@ export function proposalPages(document: CineScriptDocument, proposal: Production
     const framingAt = 2;
     const voiceAt = 4;
     const rows = page.table.slice(1).map((row) => {
-      const haystack = fold([row[actionAt], row[framingAt], row[voiceAt]].filter(Boolean).join(" "));
+      const haystack = fold(presentNames([row[actionAt], row[framingAt], row[voiceAt]].filter(Boolean).join(" ")));
       const names = proposal.characters.filter((name) => haystack.includes(fold(name)));
       return [...row, names.join(", ")];
     });

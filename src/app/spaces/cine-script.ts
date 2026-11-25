@@ -1,7 +1,8 @@
 import { proposalPages, readProductionDocument } from "./cine-script-structure";
+import { attachCompositionPanels } from "./cine-composition";
 import { analyzeCineScript } from "./cine-engine";
 import { applyChapterAnalysis, createCineChapter, updateCineChapter } from "./cine-chapters";
-import { createLibraryEntity } from "./cine-library";
+import { createLibraryEntity, importLibraryImages } from "./cine-library";
 import {
   makeCineId,
   type CineAssociation,
@@ -286,6 +287,10 @@ function bestMatches(mention: string, pool: Candidate[]): Candidate[] {
   return scored.filter((item) => item.score === top).map((item) => item.candidate);
 }
 
+function propNeedsOwnReference(name: string): boolean {
+  return /pantalla|tableta|tablet|telefono|carpeta|monitor/.test(fold(name));
+}
+
 function associateMentions(data: CineNodeData, scenes: CineScene[], drafts: DraftShot[]): { scenes: CineScene[]; associations: CineAssociation[]; mentions: CineUnresolvedMention[] } {
   const pool = universeCandidates(data);
   const found = new Map<string, CineAssociation>();
@@ -294,8 +299,8 @@ function associateMentions(data: CineNodeData, scenes: CineScene[], drafts: Draf
     const fields: Array<{ kind: CineAssociation["kind"]; names: string[]; indispensable: boolean }> = [
       { kind: "character", names: listNames(draft?.cells.characters).filter((name) => !isInstitution(name)), indispensable: true },
       { kind: "location", names: (draft?.cells.location || "").split("/").map((item) => item.trim()).filter(Boolean).slice(0, 1), indispensable: true },
-      { kind: "zone", names: [draft?.cells.zone, ...(draft?.cells.location || "").split("/").slice(1)].map((item) => item?.trim() || "").filter(Boolean), indispensable: true },
-      { kind: "prop", names: listNames(draft?.cells.props).filter((name) => !isInstitution(name)), indispensable: true },
+      { kind: "zone", names: [draft?.cells.zone, ...(draft?.cells.location || "").split("/").slice(1)].map((item) => item?.trim() || "").filter(Boolean), indispensable: false },
+      { kind: "prop", names: listNames(draft?.cells.props).filter((name) => !isInstitution(name)), indispensable: false },
     ];
     let characters = [...scene.characters];
     let backgroundId = scene.backgroundId;
@@ -306,14 +311,16 @@ function associateMentions(data: CineNodeData, scenes: CineScene[], drafts: Draf
         const scoped = pool.filter((item) => field.kind === "zone" ? item.kind === "zone" : item.kind === field.kind);
         const matches = bestMatches(name, scoped);
         const key = `${field.kind}:${fold(name)}`;
+        const indispensable = field.kind === "prop" ? propNeedsOwnReference(name) : field.indispensable;
         const current = found.get(key) ?? {
           id: makeCineId("cine_assoc"),
           mention: name,
           kind: field.kind,
           status: "absent" as const,
           sceneIds: [],
-          indispensable: field.indispensable,
+          indispensable,
         };
+        current.indispensable = current.indispensable || indispensable;
         current.sceneIds = [...new Set([...current.sceneIds, scene.id])];
         if (matches.length === 1) {
           current.status = "resolved";
@@ -562,10 +569,59 @@ export function assignAssociationAlias(data: CineNodeData, chapterId: string, as
   return confirmChapterAssociation(withAlias, chapterId, associationId, entityId);
 }
 
+export function deferChapterAssociation(data: CineNodeData, chapterId: string, associationId: string): CineNodeData {
+  return replaceChapter(data, chapterId, (chapter) => ({
+    ...chapter,
+    associations: chapter.associations?.map((item) => item.id === associationId ? { ...item, note: "Pendiente. No se ha creado un recurso." } : item),
+  }));
+}
+
+function libraryKind(kind: CineAssociation["kind"]): "character" | "location" | "prop" {
+  if (kind === "prop") return "prop";
+  if (kind === "location" || kind === "zone") return "location";
+  return "character";
+}
+
+function existingLibraryId(data: CineNodeData, kind: "character" | "location" | "prop", name: string): string | undefined {
+  const wanted = fold(name);
+  const list = kind === "prop" ? data.universe?.props : kind === "location" ? data.universe?.locations : data.universe?.characters;
+  return list?.find((item) => fold(item.name) === wanted || item.aliases?.some((alias) => fold(alias) === wanted))?.id;
+}
+
+export function importAssociationImage(data: CineNodeData, chapterId: string, associationId: string, assetId: string): CineNodeData {
+  const association = data.chapters?.find((item) => item.id === chapterId)?.associations?.find((item) => item.id === associationId);
+  if (!association || !assetId || association.status === "resolved") return data;
+  const kind = libraryKind(association.kind);
+  const existing = existingLibraryId(data, kind, association.mention);
+  const created = existing ? { data, id: existing } : createLibraryEntity(data, kind, association.mention);
+  const withImage = importLibraryImages(created.data, kind, created.id, [{ assetId }]);
+  return confirmChapterAssociation(withImage, chapterId, associationId, created.id);
+}
+
+export function reassignShotComposition(data: CineNodeData, chapterId: string, sceneId: string, targetId: string): CineNodeData {
+  return replaceChapter(data, chapterId, (chapter) => ({
+    ...chapter,
+    scenes: moveComposition(chapter.scenes, sceneId, targetId),
+  }));
+}
+
+function moveComposition(scenes: CineScene[], sceneId: string, targetId: string): CineScene[] {
+  const source = scenes.find((scene) => scene.id === sceneId);
+  const target = scenes.find((scene) => scene.id === targetId);
+  if (!source || !target || source.id === target.id) return scenes;
+  return scenes.map((scene) => {
+    if (scene.id === source.id) return { ...scene, compositionPanel: target.compositionPanel };
+    if (scene.id === target.id) return { ...scene, compositionPanel: source.compositionPanel };
+    return scene;
+  });
+}
+
 export function createResourceForAssociation(data: CineNodeData, chapterId: string, associationId: string): CineNodeData {
   const association = data.chapters?.find((item) => item.id === chapterId)?.associations?.find((item) => item.id === associationId);
   if (!association || association.status === "resolved") return data;
-  const kind = association.kind === "prop" ? "prop" : association.kind === "location" || association.kind === "zone" ? "location" : "character";
+  const kind = libraryKind(association.kind);
+  const existing = existingLibraryId(data, kind, association.mention);
+  if (existing) return confirmChapterAssociation(data, chapterId, associationId, existing);
   const created = createLibraryEntity(data, kind, association.mention);
   return confirmChapterAssociation(created.data, chapterId, associationId, created.id);
 }
@@ -610,7 +666,7 @@ function applyTechnical(data: CineNodeData, chapterId: string): CineNodeData {
       declaredDurationSeconds: parsed.declaredSeconds,
     }));
   }
-  const scenes = mergeRevision(chapter.scenes, timed.scenes);
+  const scenes = attachCompositionPanels(mergeRevision(chapter.scenes, timed.scenes), active?.compositionPanels ?? []);
   const changed = scenes.some((scene, index) => chapter.scenes[index]?.id !== scene.id || planSignature(chapter.scenes.find((item) => item.id === scene.id) || scene) !== planSignature(scene));
   return replaceChapter(data, chapterId, (current) => ({
     ...current,
@@ -652,11 +708,13 @@ export function installSelectedProposals(data: CineNodeData, document: CineScrip
     }
     if (!chapterId) continue;
     const pages = proposalPages(document, proposal);
+    const panels = (document.compositionPanels ?? []).filter((panel) => panel.page === proposal.storyboardPage);
     const slice: CineScriptDocument = {
       ...document,
       id: makeCineId("cine_script_doc"),
       name: sourceName,
       pages,
+      compositionPanels: panels,
       extractedText: [readProductionDocument(document).sharedNotes, ...pages.map((page) => page.text)].filter(Boolean).join("\n\n"),
     };
     next = updateCineChapter(next, chapterId, {

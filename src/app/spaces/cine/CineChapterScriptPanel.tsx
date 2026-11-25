@@ -8,6 +8,8 @@ import {
   assignAssociationAlias,
   confirmChapterAssociation,
   createResourceForAssociation,
+  deferChapterAssociation,
+  importAssociationImage,
   importChapterDocument,
   installSelectedProposals,
   interpretChapter,
@@ -16,7 +18,9 @@ import {
 } from "../cine-script";
 import { extractImageScript, extractScriptFile } from "../cine-script-extract";
 import { readProductionDocument } from "../cine-script-structure";
+import { applyStoryboardDirection } from "../cine-storyboard";
 import { readActiveCineChapter, type CineNodeData, type CineScriptDocument } from "../cine-types";
+import { libraryMaster, type LibraryGenerateRequest } from "../cine-library";
 
 function readFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -34,7 +38,10 @@ function AssociationRow({
   mention,
   status,
   kind,
+  indispensable,
+  note,
   onChange,
+  onGenerate,
 }: {
   data: CineNodeData;
   chapterId: string;
@@ -42,20 +49,69 @@ function AssociationRow({
   mention: string;
   status: "resolved" | "doubtful" | "absent";
   kind: "character" | "location" | "zone" | "prop" | "voice" | "reference";
+  indispensable: boolean;
+  note?: string;
   onChange: (next: CineNodeData) => void;
+  onGenerate?: (request: LibraryGenerateRequest) => void;
 }) {
   const [entityId, setEntityId] = useState("");
+  const [cropSource, setCropSource] = useState("");
   const options = kind === "prop" ? data.universe?.props : kind === "character" ? data.universe?.characters : data.universe?.locations;
+  const images = (options ?? []).flatMap((entity) => {
+    const asset = libraryMaster(entity).assetId;
+    return asset ? [{ id: entity.id, name: entity.name, asset }] : [];
+  });
+  const readImage = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => onChange(importAssociationImage(data, chapterId, associationId, String(reader.result || "")));
+    reader.readAsDataURL(file);
+  };
+  const crop = async () => {
+    const source = images.find((item) => item.id === cropSource)?.asset;
+    if (!source) return;
+    const image = new Image();
+    const loaded = await new Promise<HTMLImageElement>((resolve, reject) => {
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error("crop"));
+      image.src = source;
+    }).catch(() => null);
+    if (!loaded) return;
+    const canvas = document.createElement("canvas");
+    const width = Math.max(1, Math.round(loaded.naturalWidth * 0.72));
+    const height = Math.max(1, Math.round(loaded.naturalHeight * 0.72));
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext("2d")?.drawImage(loaded, Math.round(loaded.naturalWidth * 0.14), Math.round(loaded.naturalHeight * 0.14), width, height, 0, 0, width, height);
+    onChange(importAssociationImage(data, chapterId, associationId, canvas.toDataURL("image/jpeg", 0.9)));
+  };
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-white/75">
-      <span>{mention} · {status === "doubtful" ? "dudosa" : "ausente"}</span>
+      <span>{mention} · {status === "doubtful" ? "dudosa" : "ausente"} · {indispensable ? "imprescindible en sus planos" : "secundario"}</span>
+      {note ? <span className="note">{note}</span> : null}
       <select aria-label={`Asociar ${mention}`} value={entityId} className="bg-transparent" onChange={(event) => setEntityId(event.target.value)}>
         <option value="">Elegir</option>
         {options?.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
       </select>
-      <button type="button" disabled={!entityId} onClick={() => onChange(confirmChapterAssociation(data, chapterId, associationId, entityId))}>Confirmar</button>
+      <button type="button" disabled={!entityId} onClick={() => onChange(confirmChapterAssociation(data, chapterId, associationId, entityId))}>Asociar</button>
       <button type="button" disabled={!entityId} onClick={() => onChange(assignAssociationAlias(data, chapterId, associationId, entityId))}>Guardar alias</button>
-      <button type="button" onClick={() => onChange(createResourceForAssociation(data, chapterId, associationId))}>Crear recurso</button>
+      <label className="ghost">Importar imagen
+        <input aria-label={`Importar imagen de ${mention}`} type="file" accept="image/*" className="is-hidden" onChange={(event) => { readImage(event.target.files?.[0]); event.target.value = ""; }} />
+      </label>
+      <button type="button" onClick={() => onChange(createResourceForAssociation(data, chapterId, associationId))}>Crear manualmente</button>
+      {onGenerate ? <button type="button" onClick={() => {
+        const created = createResourceForAssociation(data, chapterId, associationId);
+        onChange(created);
+        const association = created.chapters?.find((item) => item.id === chapterId)?.associations?.find((item) => item.id === associationId);
+        const visual = kind === "prop" ? "prop" : kind === "location" || kind === "zone" ? "location" : "character";
+        if (association?.entityId) onGenerate({ kind: visual, id: association.entityId, intent: "version" });
+      }}>Crear con IA</button> : null}
+      <select aria-label={`Recortar referencia de ${mention}`} value={cropSource} className="bg-transparent" onChange={(event) => setCropSource(event.target.value)}>
+        <option value="">Recortar referencia</option>
+        {images.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select>
+      <button type="button" disabled={!cropSource} onClick={() => void crop()}>Recorte central</button>
+      <button type="button" onClick={() => onChange(deferChapterAssociation(data, chapterId, associationId))}>Dejar pendiente</button>
     </div>
   );
 }
@@ -115,7 +171,7 @@ export function ScriptProposalPicker({
   );
 }
 
-export function CineChapterScriptPanel({ data, onChange }: { data: CineNodeData; onChange: (next: CineNodeData) => void }) {
+export function CineChapterScriptPanel({ data, onChange, onGenerate }: { data: CineNodeData; onChange: (next: CineNodeData) => void; onGenerate?: (request: LibraryGenerateRequest) => void }) {
   const chapter = readActiveCineChapter(data);
   const [message, setMessage] = useState("");
   if (!chapter) return null;
@@ -200,12 +256,26 @@ export function CineChapterScriptPanel({ data, onChange }: { data: CineNodeData;
       </p>
       ) : null}
       {chapter.script.scriptMode === "technical" && chapter.scenes.length && chapter.approvals.planning !== "approved" ? (
-        <button type="button" className="primary" onClick={() => onChange(approveChapterLevel(data, chapter.id, "planning"))}>Confirmar planificación</button>
+        <button type="button" className="primary" onClick={() => onChange(applyStoryboardDirection(approveChapterLevel(data, chapter.id, "planning"), chapter.id))}>Confirmar planificación</button>
       ) : null}
       {message ? <p className="mt-1 text-sm text-white/45">{message}</p> : null}
       {chapter.pendingDocumentId ? <p className="mt-1 text-sm text-amber-100/80">Hay un documento nuevo. La planificación aprobada sigue vigente hasta que lo aceptes.</p> : null}
       {activeDocument?.needsVisualAnalysis ? (
-        <p className="mt-1 text-sm text-amber-100/80">Este original no tiene capa de texto suficiente. Importarlo no gasta créditos. Pega la lectura en el guion para interpretarla. La misma visión del universo podría transcribirlo más adelante, en una llamada que tendrías que confirmar. Hoy no se lanza sola.</p>
+        <div className="mt-2">
+          <p className="text-sm text-amber-100/80">Hay páginas fotografiadas o sin texto. Lo ilegible queda pendiente y no se inventan planos. La transcripción visual es una operación de pago y no se lanza.</p>
+          <label className="ghost">Adjuntar páginas en orden
+            <input aria-label="Adjuntar páginas fotografiadas" type="file" accept="image/*" multiple className="is-hidden" onChange={(event) => {
+              const files = [...(event.target.files ?? [])];
+              event.target.value = "";
+              if (!files.length) return;
+              void Promise.all(files.map(readFile)).then((urls) => {
+                const document = extractImageScript(files.map((file) => file.name).join(", "), urls.map((assetId) => ({ assetId })));
+                onChange(importChapterDocument(data, chapter.id, document));
+              });
+            }} />
+          </label>
+          {activeDocument.pages.filter((page) => page.illegible).length ? <p className="note">{activeDocument.pages.filter((page) => page.illegible).length} páginas pendientes de lectura.</p> : null}
+        </div>
       ) : null}
       {chapter.planningReview === "needs_user_match" ? <p className="mt-1 text-sm text-amber-100/80">No se puede emparejar esta versión con la planificación anterior. No se ha sustituido.</p> : null}
       {chapter.timing?.length ? (
@@ -214,7 +284,7 @@ export function CineChapterScriptPanel({ data, onChange }: { data: CineNodeData;
         </ul>
       ) : null}
       {chapter.associations?.filter((item) => item.status !== "resolved").map((item) => (
-        <AssociationRow key={item.id} data={data} chapterId={chapter.id} associationId={item.id} mention={item.mention} status={item.status} kind={item.kind} onChange={onChange} />
+        <AssociationRow key={item.id} data={data} chapterId={chapter.id} associationId={item.id} mention={item.mention} status={item.status} kind={item.kind} indispensable={item.indispensable} note={item.note} onChange={onChange} onGenerate={onGenerate} />
       ))}
       {chapter.scenes.length ? (
         <table className="plan">

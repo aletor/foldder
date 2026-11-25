@@ -17,8 +17,19 @@ function isDataImage(value: unknown): value is string {
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("No se pudo preparar una referencia visual."));
+    const timer = window.setTimeout(() => {
+      img.onload = null;
+      img.onerror = null;
+      reject(new Error("No se pudo preparar una referencia visual."));
+    }, 15000);
+    img.onload = () => {
+      window.clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      reject(new Error("No se pudo preparar una referencia visual."));
+    };
     img.src = src;
   });
 }

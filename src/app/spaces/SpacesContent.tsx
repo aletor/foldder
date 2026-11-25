@@ -4299,6 +4299,10 @@ export function SpacesContent() {
   }, []);
 
   useEffect(() => {
+    window.dispatchEvent(new CustomEvent("foldder-save-health", { detail: saveHealth }));
+  }, [saveHealth]);
+
+  useEffect(() => {
     if (saveHealth.state !== "saved") return;
     const at = saveHealth.at;
     const id = window.setTimeout(() => {

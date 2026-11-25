@@ -40,6 +40,10 @@ export function CinematicStoryboard({
   onCorrect,
   onToggleReference,
   onSaveReference,
+  onApproveMany,
+  onArchive,
+  onReplace,
+  onReassignComposition,
   props = [],
   reusable = [],
 }: {
@@ -58,6 +62,10 @@ export function CinematicStoryboard({
   onCorrect?: (scene: CineScene, role: CineFrame["role"], instruction: string, controlIndex?: number) => void;
   onToggleReference?: (sceneId: string, entityId: string) => void;
   onSaveReference?: (scene: CineScene, role: CineFrame["role"]) => void;
+  onApproveMany?: (sceneIds: string[]) => void;
+  onArchive?: (sceneIds: string[]) => void;
+  onReplace?: (scene: CineScene, role: CineFrame["role"], assetId: string) => void;
+  onReassignComposition?: (sceneId: string, targetId: string) => void;
   props?: CineProp[];
   reusable?: NonNullable<CineNodeData["universe"]>["reusableReferences"];
 }) {
@@ -68,25 +76,38 @@ export function CinematicStoryboard({
   const [prompt, setPrompt] = useState(false);
   const [briefing, setBriefing] = useState(false);
   const [correction, setCorrection] = useState("");
+  const [selectionNote, setSelectionNote] = useState("");
+  const [zoom, setZoom] = useState<string | null>(null);
   const [frameRole, setFrameRole] = useState<CineFrame["role"]>("single");
   const [controlIndex, setControlIndex] = useState<number | undefined>(undefined);
+  const visible = scenes.filter((item) => !item.archived);
+  const archived = scenes.filter((item) => item.archived);
   const plan = useMemo(() => planChapterStoryboard({
     characters,
     backgrounds,
-    scenes,
+    scenes: visible,
     universe: { characters: [], locations: [], props, voices: [], lookRefs: [], reusableReferences: reusable },
-  } as unknown as CineNodeData), [backgrounds, characters, props, reusable, scenes]);
-  const scene = scenes.find((item) => item.id === selected);
+  } as unknown as CineNodeData), [backgrounds, characters, props, reusable, visible]);
+  const scene = visible.find((item) => item.id === selected) ?? visible.find((item) => item.id === scenes.find((entry) => entry.id === selected)?.id);
   const role = scene ? (scene.framesMode === "start_end" ? frameRole === "single" ? "start" : frameRole : "single") : "single";
   const frame = controlIndex != null ? scene?.frames.controls?.[controlIndex] : scene?.frames[role];
   const image = srcOf(getEffectiveCineFrameAsset(frame));
   const people = scene?.characters.map((id) => characters.find((item) => item.id === id)?.name).filter(Boolean).join(", ") || "—";
   const place = backgrounds.find((item) => item.id === scene?.backgroundId)?.name || "—";
   const shotPlan = plan.shots.find((item) => item.sceneId === scene?.id);
-  const index = scene ? scenes.findIndex((item) => item.id === scene.id) : -1;
+  const index = scene ? visible.findIndex((item) => item.id === scene.id) : -1;
   const run = (jobs: StoryboardJob[]) => (onRunJobs ? onRunJobs(jobs) : onGeneratePending());
+  const scheme = srcOf(scene?.compositionPanel?.assetId);
+  const approvePicked = () => {
+    const chosen = visible.filter((item) => picked.includes(item.id));
+    const ready = chosen.filter((item) => srcOf(getEffectiveCineFrameAsset(item.frames[primary(item)])));
+    const skipped = chosen.length - ready.length;
+    if (onApproveMany) onApproveMany(ready.map((item) => item.id));
+    else ready.forEach((item) => onApprove(item, primary(item)));
+    setSelectionNote(skipped ? `${skipped} planos no tienen fotograma y no se han aprobado.` : ready.length ? "Fotogramas aprobados." : "No hay planos seleccionados con fotograma.");
+  };
   const download = async (kind: "compact" | "detailed" | "zip") => {
-    const shots = storyboardExportShots(scenes, { framing: CINE_SHOT_LABELS, camera: CINE_CAMERA_MOVEMENT_LABELS });
+    const shots = storyboardExportShots(visible.filter((item) => !picked.length || picked.includes(item.id)), { framing: CINE_SHOT_LABELS, camera: CINE_CAMERA_MOVEMENT_LABELS });
     if (kind === "zip") {
       const blob = await storyboardZip(shots, []);
       const url = URL.createObjectURL(blob);
@@ -106,7 +127,7 @@ export function CinematicStoryboard({
     URL.revokeObjectURL(url);
   };
 
-  if (!scenes.length) {
+  if (!visible.length && !archived.length) {
     return <p className="note">Todavía no hay planos. Interpreta el guion para construir el storyboard.</p>;
   }
 
@@ -126,25 +147,38 @@ export function CinematicStoryboard({
         <button type="button" className="primary" disabled={Boolean(generatingTarget)} onClick={() => { onPrepare?.(); setBriefing(true); }}>Generar storyboard</button>
       </div>
       {message ? <p className="note">{message}</p> : null}
+      {picked.length ? (
+        <div className="row">
+          <p className="note">{picked.length} seleccionados</p>
+          <button type="button" className="ghost" onClick={approvePicked}>Aprobar</button>
+          <button type="button" className="ghost" onClick={() => { onPrepare?.(); setBriefing(true); }}>Generar</button>
+          <button type="button" className="ghost" onClick={() => void download("zip")}>Descargar</button>
+          {onArchive ? <button type="button" className="ghost" onClick={() => { onArchive(picked); setPicked([]); }}>Archivar</button> : null}
+        </div>
+      ) : null}
+      {selectionNote ? <p className="note">{selectionNote}</p> : null}
+      {archived.length && onArchive ? <button type="button" className="text-btn" onClick={() => onArchive(archived.map((item) => item.id))}>{archived.length} archivados · recuperar</button> : null}
       {list ? (
         <table className="plan">
           <tbody>
-            {scenes.map((item) => (
+            {visible.map((item) => (
               <tr key={item.id}><td>{item.order}</td><td>{item.durationSeconds ?? item.shot.durationSeconds ?? "—"} s</td><td>{item.title}</td><td>{item.shot.action || item.visualSummary}</td></tr>
             ))}
           </tbody>
         </table>
       ) : (
         <div className={`board d-${density}`}>
-          {scenes.map((item) => {
+          {visible.map((item) => {
             const shotRole = primary(item);
             const shotImage = srcOf(getEffectiveCineFrameAsset(item.frames[shotRole]));
             const endImage = item.framesMode === "start_end" ? srcOf(getEffectiveCineFrameAsset(item.frames.end)) : undefined;
+            const sketch = srcOf(item.compositionPanel?.assetId);
             return (
-              <button type="button" key={item.id} className={`frame${scene?.id === item.id ? " on" : ""}${picked.includes(item.id) ? " picked" : ""}`} onClick={() => { setSelected(item.id); setFrameRole(shotRole); }}>
+              <button type="button" key={item.id} className={`frame${scene?.id === item.id ? " on" : ""}${picked.includes(item.id) ? " picked" : ""}`} onClick={() => { setSelected(item.id); setFrameRole(shotRole); setControlIndex(undefined); }}>
                 {shotImage ? <img src={shotImage} alt="" /> : <span className="missing">Sin fotograma</span>}
+                {sketch ? <span className="note">Esquema {item.compositionPanel?.shotNumber || item.order}</span> : null}
                 {endImage ? <span className="note">Final disponible</span> : null}
-                <span className="meta"><b onClick={(event) => { event.stopPropagation(); setPicked((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]); }}>{item.order}</b><em>{item.durationSeconds ?? item.shot.durationSeconds ?? "—"} s · {shotReadyForVideo(item) ? "Listo para vídeo" : item.continuity?.doubts?.length ? "Duda" : item.frames[shotRole]?.imageAssetId ? "Referencia" : "Pendiente"}</em><strong>{item.title}</strong></span>
+                <span className="meta"><b onClick={(event) => { event.stopPropagation(); setPicked((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]); }}>{item.order}</b><em>{item.durationSeconds ?? item.shot.durationSeconds ?? "—"} s · {shotReadyForVideo(item) ? "Listo para vídeo" : item.continuity?.doubts?.length ? "Duda" : item.frames[shotRole]?.imageAssetId ? "Fotograma" : "Pendiente"}</em><strong>{item.title}</strong></span>
               </button>
             );
           })}
@@ -153,11 +187,25 @@ export function CinematicStoryboard({
       {scene ? (
         <aside className="inspector" style={{ position: "fixed", top: 50, right: 0, bottom: 0, zIndex: 2 }}>
           <div className="row">
-            <button type="button" className="ghost" disabled={index <= 0} onClick={() => { const next = scenes[index - 1]; if (next) { setSelected(next.id); setFrameRole(primary(next)); } }}>Anterior</button>
-            <button type="button" className="ghost" disabled={index < 0 || index >= scenes.length - 1} onClick={() => { const next = scenes[index + 1]; if (next) { setSelected(next.id); setFrameRole(primary(next)); } }}>Siguiente</button>
+            <button type="button" className="ghost" disabled={index <= 0} onClick={() => { const next = visible[index - 1]; if (next) { setSelected(next.id); setFrameRole(primary(next)); } }}>Anterior</button>
+            <button type="button" className="ghost" disabled={index < 0 || index >= visible.length - 1} onClick={() => { const next = visible[index + 1]; if (next) { setSelected(next.id); setFrameRole(primary(next)); } }}>Siguiente</button>
           </div>
           <h2>Plano {scene.order}</h2>
-          {image ? <img src={image} alt="" style={{ width: "100%", aspectRatio: "16/9", objectFit: "contain", background: "#000" }} /> : <p className="note">Sin fotograma</p>}
+          {image ? <button type="button" onClick={() => setZoom(image)}><img src={image} alt="Fotograma generado" style={{ width: "100%", aspectRatio: "16/9", objectFit: "contain", background: "#000" }} /></button> : <p className="note">Sin fotograma</p>}
+          {scheme ? (
+            <figure>
+              <img src={scheme} alt="Esquema original" style={{ width: "100%", maxHeight: 120, objectFit: "contain", background: "#111" }} />
+              <figcaption className="note">Esquema original · página {scene.compositionPanel?.page} · no es el fotograma</figcaption>
+            </figure>
+          ) : null}
+          {onReassignComposition ? (
+            <label className="note">Corregir viñeta
+              <select aria-label="Mover el esquema a otro plano" className="plain" value="" onChange={(event) => { if (event.target.value) onReassignComposition(scene.id, event.target.value); }}>
+                <option value="">Mover a…</option>
+                {visible.filter((item) => item.id !== scene.id).map((item) => <option key={item.id} value={item.id}>Plano {item.order}</option>)}
+              </select>
+            </label>
+          ) : null}
           <div className="thumbs">
             {(scene.framesMode === "start_end" ? (["start", "end"] as const) : (["single"] as const)).map((item) => (
               <figure key={item}><button type="button" onClick={() => { setFrameRole(item); setControlIndex(undefined); }}>{srcOf(getEffectiveCineFrameAsset(scene.frames[item])) ? <img src={srcOf(getEffectiveCineFrameAsset(scene.frames[item]))} alt="" /> : <span className="missing">{item === "start" ? "Inicio" : item === "end" ? "Final" : "Fotograma"}</span>}</button><figcaption>{item === "start" ? "Inicio" : item === "end" ? "Final" : "Fotograma"}{scene.frames[item]?.outdated ? " · desactualizado" : ""}</figcaption></figure>
@@ -186,6 +234,23 @@ export function CinematicStoryboard({
           </button>
           {image ? <button type="button" className="ghost" onClick={() => onGenerate(scene, role)}>Regenerar</button> : null}
           {image ? <button type="button" className="ghost" onClick={() => onEdit(scene, role)}>Editar</button> : null}
+          {onReplace ? <label className="ghost">Sustituir
+            <input aria-label="Sustituir fotograma" type="file" accept="image/*" className="is-hidden" onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              const reader = new FileReader();
+              reader.onload = () => onReplace(scene, role, String(reader.result || ""));
+              reader.readAsDataURL(file);
+            }} />
+          </label> : null}
+          {frame?.versions?.length ? (
+            <div className="thumbs">
+              {frame.versions.map((version) => (
+                <figure key={version.id}><button type="button" onClick={() => { if (version.assetId) onReplace?.(scene, role, version.assetId); }}>{srcOf(version.assetId) ? <img src={srcOf(version.assetId)} alt="" /> : <span className="missing">Versión</span>}</button><figcaption>Versión anterior</figcaption></figure>
+              ))}
+            </div>
+          ) : null}
           {image && onSaveReference ? <button type="button" className="ghost" onClick={() => onSaveReference(scene, role)}>Guardar referencia</button> : null}
           {image && onCorrect ? (
             <label className="block">Corregir
@@ -197,21 +262,26 @@ export function CinematicStoryboard({
           {prompt ? <p className="note">{frame?.prompt || "El prompt se prepara al generar."}</p> : null}
         </aside>
       ) : null}
+      {zoom ? (
+        <div className="dialog" role="dialog" aria-label="Fotograma ampliado" onClick={() => setZoom(null)}>
+          <img src={zoom} alt="Fotograma ampliado" />
+        </div>
+      ) : null}
       {briefing ? (
         <div className="dialog" role="dialog" aria-label="Generar storyboard">
           <article>
             <h2>Generar storyboard</h2>
-            <p className="note">{scenes.length} planos · {storyboardCostLabel(plan.frameCount)}</p>
+            <p className="note">{visible.length} planos · {storyboardCostLabel(plan.frameCount)}</p>
             <p className="note">{plan.missingReferences.length ? plan.missingReferences[0] : "Las identidades con imagen entran como referencia. No se omiten en silencio."}</p>
             {plan.doubts[0] ? <p className="note">{plan.doubts[0]}</p> : null}
             <p className="note">La revisión de rostros y textura no se lanza sola y no aprueba ningún fotograma.</p>
             <div className="row">
               <button type="button" className="ghost" onClick={() => setBriefing(false)}>Cerrar</button>
               {generatingTarget ? <button type="button" className="ghost" onClick={onPause}>Pausar</button> : null}
-              <button type="button" className="ghost" disabled={!scene} onClick={() => { if (!scene) return; setBriefing(false); run(storyboardJobs(scenes, { kind: "frame", sceneId: scene.id, role })); }}>Este fotograma</button>
-              <button type="button" className="ghost" disabled={!scene} onClick={() => { if (!scene) return; setBriefing(false); run(storyboardJobs(scenes, { kind: "shot", sceneId: scene.id })); }}>Este plano</button>
-              <button type="button" className="ghost" disabled={!picked.length} onClick={() => { setBriefing(false); run(storyboardJobs(scenes, { kind: "selection", sceneIds: picked })); }}>Selección</button>
-              <button type="button" className="primary" onClick={() => { setBriefing(false); run(storyboardJobs(scenes, { kind: "pending" })); }}>Pendientes</button>
+              <button type="button" className="ghost" disabled={!scene} onClick={() => { if (!scene) return; setBriefing(false); run(storyboardJobs(visible, { kind: "frame", sceneId: scene.id, role })); }}>Este fotograma</button>
+              <button type="button" className="ghost" disabled={!scene} onClick={() => { if (!scene) return; setBriefing(false); run(storyboardJobs(visible, { kind: "shot", sceneId: scene.id })); }}>Este plano</button>
+              <button type="button" className="ghost" disabled={!picked.length} onClick={() => { setBriefing(false); run(storyboardJobs(visible, { kind: "selection", sceneIds: picked })); }}>Selección</button>
+              <button type="button" className="primary" onClick={() => { setBriefing(false); run(storyboardJobs(visible, { kind: "pending" })); }}>Pendientes</button>
             </div>
           </article>
         </div>

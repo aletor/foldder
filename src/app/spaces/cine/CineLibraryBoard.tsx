@@ -114,6 +114,8 @@ export function CineLibraryBoard({
 }) {
   const kind = SECTION_KIND[section];
   const visualKind = kind === "voice" ? null : kind;
+  const [pickedIds, setPickedIds] = useState<string[]>([]);
+  const [selecting, setSelecting] = useState(false);
   const [query, setQuery] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [density, setDensity] = useState<"normal" | "compact">("normal");
@@ -126,6 +128,8 @@ export function CineLibraryBoard({
 
   useEffect(() => {
     setOpenId(focusId ?? null);
+    setPickedIds([]);
+    setSelecting(false);
   }, [focusId, section]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -189,6 +193,7 @@ export function CineLibraryBoard({
         <h1>{section === "characters" ? "Personajes" : section === "locations" ? "Localizaciones" : section === "props" ? "Atrezo" : section === "voices" ? "Voces" : "Referencias"}</h1>
         <div className="row" style={{ position: "relative" }}>
           <input aria-label="Buscar" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar" style={{ background: "transparent", border: 0, borderBottom: "1px solid #252525", width: 140 }} />
+          <button type="button" className="ghost" aria-pressed={selecting} onClick={() => { setSelecting((value) => !value); setPickedIds([]); }}>Seleccionar</button>
           {visualKind ? <button type="button" className="ghost" onClick={() => setDensity((value) => value === "compact" ? "normal" : "compact")}>{density === "compact" ? "Densidad normal" : "Densidad compacta"}</button> : null}
           <button type="button" className="primary" aria-expanded={addOpen} onClick={() => setAddOpen((value) => !value)}>{section === "characters" ? "Añadir personaje" : section === "locations" ? "Añadir localización" : section === "props" ? "Añadir objeto" : section === "voices" ? "Añadir voz" : "Añadir referencia"}</button>
           {addOpen ? (
@@ -202,6 +207,41 @@ export function CineLibraryBoard({
         </div>
       </div>
       <input ref={fileRef} type="file" accept={kind === "voice" ? "audio/*" : "image/*"} multiple className="is-hidden" aria-label="Importar archivos" onChange={(event) => { onFiles(event.target.files, importTarget.current); event.target.value = ""; }} />
+      {selecting && pickedIds.length ? (
+        <div className="row">
+          <p className="note">{pickedIds.length} seleccionados</p>
+          {visualKind ? <button type="button" className="ghost" onClick={() => {
+            const missing = pickedIds.filter((id) => {
+              const card = items.find((item) => item.id === id);
+              return !card || !libraryMaster(card as Visualish).assetId;
+            });
+            let next = data;
+            for (const id of pickedIds) {
+              if (missing.includes(id)) continue;
+              next = approveLibraryEntity(next, visualKind, id);
+            }
+            onChange(next);
+            setNotice(missing.length ? `${missing.length} fichas no tienen imagen y no se han aprobado.` : "Fichas aprobadas.");
+            setPickedIds([]);
+          }}>Aprobar</button> : null}
+          <button type="button" className="ghost" onClick={() => setConfirm({
+            title: "Eliminar las fichas seleccionadas",
+            accept: "Eliminar",
+            run: () => {
+              let next = data;
+              let blocked = 0;
+              for (const id of pickedIds) {
+                const result = deleteLibraryEntity(next, kind, id);
+                if (!result.ok) blocked += 1;
+                else next = result.data;
+              }
+              onChange(next);
+              setNotice(blocked ? "Algunas fichas tienen planos asociados y no se han eliminado." : "Selección eliminada.");
+              setPickedIds([]);
+            },
+          })}>Eliminar</button>
+        </div>
+      ) : null}
 
       {section === "locations" && (data.universe?.importProposals ?? []).some((proposal) => proposal.analysis === "intelligent" && proposal.items.some((item) => item.kind === "location" && /^Interior\b/.test(item.name) && !item.setting)) ? (
         <p className="note">Algunas localizaciones no entraron en la llamada de visión: el máximo es 16 y antes se reservaban huecos para el storyboard. «Interior» es el nombre de la lectura básica. Cámbialo aquí y marca exterior si es una fachada.</p>
@@ -231,7 +271,7 @@ export function CineLibraryBoard({
                   const refs = "references" in item ? (item.references?.length ?? 0) : 0;
                   if (section === "props") {
                     return (
-                      <button type="button" key={item.id} data-cine-library-card={item.id} className={openId === item.id ? "prop on" : "prop"} onClick={() => setOpenId(item.id)} onDoubleClick={() => { if (image) setGalleryZoom(image); }}>
+                      <button type="button" key={item.id} data-cine-library-card={item.id} data-selected={pickedIds.includes(item.id) ? "true" : undefined} className={openId === item.id ? "prop on" : "prop"} onClick={() => { if (selecting) { setPickedIds((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]); return; } setOpenId(item.id); }} onDoubleClick={() => { if (image) setGalleryZoom(image); }}>
                         {image ? <img src={image} alt="" style={{ width: "100%", height: "auto", maxHeight: 160, objectFit: "contain", background: "#111" }} /> : <span>Sin imagen</span>}
                         {contextualProp(data, master.assetId) ? <em>Referencia contextual</em> : null}
                         <strong>{item.name}</strong>
@@ -240,7 +280,7 @@ export function CineLibraryBoard({
                     );
                   }
                   return (
-                      <button type="button" key={item.id} data-cine-library-card={item.id} className={openId === item.id ? (section === "characters" ? "portrait on" : "tile on") : (section === "characters" ? "portrait" : "tile")} onClick={() => setOpenId(item.id)} onDoubleClick={() => { if (image) setGalleryZoom(image); }}>
+                      <button type="button" key={item.id} data-cine-library-card={item.id} data-selected={pickedIds.includes(item.id) ? "true" : undefined} className={openId === item.id ? (section === "characters" ? "portrait on" : "tile on") : (section === "characters" ? "portrait" : "tile")} onClick={() => { if (selecting) { setPickedIds((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]); return; } setOpenId(item.id); }} onDoubleClick={() => { if (image) setGalleryZoom(image); }}>
                       {image ? <img src={image} alt="" /> : <span className="bare-face">Sin imagen</span>}
                       <span><strong>{item.name}</strong><em>{status}{refs ? ` · ${refs} referencias` : ""}</em></span>
                     </button>

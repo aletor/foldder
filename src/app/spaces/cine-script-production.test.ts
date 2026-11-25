@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { describe, expect, it } from "vitest";
 
-import { chapterPhaseLabel, chapterSceneBlocked, createCineChapter } from "./cine-chapters";
+import { chapterPhaseLabel, chapterSceneBlocked, createCineChapter, approveChapterLevel } from "./cine-chapters";
 import { createLibraryEntity } from "./cine-library";
 import { extractProductionPdf } from "./cine-script-pdf";
 import { importChapterDocument, installSelectedProposals, interpretChapter, setChapterScriptMode } from "./cine-script";
@@ -10,6 +10,8 @@ import { extractPlainScript } from "./cine-script-extract";
 import { readProductionDocument } from "./cine-script-structure";
 import { chooseCineSeriesProduction } from "./cine-series-setup";
 import { createEmptyCineNodeData } from "./cine-types";
+import { buildCineFramePrompt } from "./cine-engine";
+import { applyStoryboardDirection, planChapterStoryboard } from "./cine-storyboard";
 
 const PDF = path.join(process.cwd(), "src/app/spaces/fixtures/documento-produccion-capitulos-1-3.pdf");
 
@@ -52,6 +54,9 @@ describe("production PDF", () => {
     expect(brais.pages).toEqual([10, 11]);
     expect(brais.storyboardPage).toBe(12);
     expect(brais.characters).toEqual(["Lara", "Brais"]);
+    const panels = (document.compositionPanels ?? []).filter((panel) => panel.page === 12);
+    expect(panels.map((panel) => panel.shotNumber)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+    expect(panels.every((panel) => panel.assetId.startsWith("data:image/jpeg") && panel.proposalTitle === "Primer día de Brais" && (panel.width ?? 0) > 40)).toBe(true);
   });
 
   it("builds the three chosen chapters without mixing the other proposals", async () => {
@@ -78,6 +83,33 @@ describe("production PDF", () => {
     expect(chapters[1]?.scenes).toHaveLength(8);
     expect(chapters[2]?.scenes).toHaveLength(6);
     expect(chapters.some((chapter) => /Acompáñame|muñequitos|ruta por Galicia|viaje de un documento/i.test(chapter.title))).toBe(false);
+    expect(brais.scenes.every((scene) => !scene.frames.single?.imageAssetId && !scene.frames.single?.approvedImageAssetId)).toBe(true);
+    expect(brais.scenes.map((scene) => scene.compositionPanel?.shotNumber)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+    expect(brais.scenes.every((scene) => scene.compositionPanel?.assetId !== scene.frames.single?.imageAssetId)).toBe(true);
+    const prepared = applyStoryboardDirection(approveChapterLevel(data, brais.id, "planning"), brais.id);
+    const shots = prepared.chapters?.[0]?.scenes ?? [];
+    expect(shots.map((scene) => scene.durationSeconds)).toEqual([6, 6, 6, 12, 10, 8, 5, 7]);
+    expect(shots.map((scene) => scene.shot.action)).toEqual(brais.scenes.map((scene) => scene.shot.action));
+    expect(shots[0]?.document?.postNotes).toContain("Cortinilla");
+    const view = { ...prepared, scenes: shots };
+    const prompts = shots.map((scene) => buildCineFramePrompt({
+      data: view,
+      sceneId: scene.id,
+      frameRole: scene.frames.start ? "start" : "single",
+      cineNodeId: "cine",
+    }));
+    expect(prompts[0]).toMatch(/Lara/);
+    expect(prompts.join("\n")).not.toMatch(/Xosé|Xose/);
+    expect(prompts.every((prompt) => prompt.includes("COMPOSITION SKETCH"))).toBe(true);
+    expect(shots[0]?.characters).toEqual(["lara"]);
+    expect(shots[1]?.characters).toEqual(["brais"]);
+    expect(shots[2]?.characters.sort()).toEqual(["brais", "lara"]);
+    expect(shots[6]?.characters).toEqual(["brais"]);
+    expect(shots[7]?.characters).toEqual(["lara"]);
+    const plan = planChapterStoryboard(view, shots);
+    expect(plan.doubts.join(" ")).toMatch(/interrogantes/);
+    expect(plan.shots.every((shot) => !shot.references.some((pick) => pick.entityId === "xose"))).toBe(true);
+    expect(plan.shots[0]?.references.some((pick) => pick.label === "Esquema original" && pick.required === false)).toBe(true);
   });
 
   it("does not invent a scene when the text is not a script", () => {

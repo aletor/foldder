@@ -107,6 +107,7 @@ import { CineProductionChoice } from "./cine/CineProductionChoice";
 import { CineSeriesStudio } from "./cine/CineSeriesStudio";
 import { CinematicStoryboard, CinematicVideo } from "./cine/CinematicProduction";
 import { applyStoryboardDirection, storyboardJobBlocked, toggleStoryboardReference, type StoryboardJob } from "./cine-storyboard";
+import { moveCompositionPanel } from "./cine-composition";
 import { chooseCineSeriesProduction, commitCineIndividualProduction, convertCineIndividualToSeries } from "./cine-series-setup";
 import { applyChapterAnalysis, chapterSceneBlocked, commitChapterView, deliverOriginFrame, deliverOriginVideo, markOriginFrameStatus, projectChapterStudio } from "./cine-chapters";
 import { interpretChapter } from "./cine-script";
@@ -1477,6 +1478,7 @@ export function CineStudio({
         .filter((item): item is string => Boolean(item));
       const directReferences = rawReferenceImages.filter((item) => isDirectGeminiReference(item));
       const referenceImages = Array.from(new Set([...signedReferences, ...directReferences])).slice(0, 4);
+      setGenerationMessage("Confirma el coste para empezar.");
       const result = await geminiGenerateWithServerProgress(
         {
           prompt: session.prompt,
@@ -2045,6 +2047,23 @@ export function CineStudio({
               onCorrect={(scene, role, instruction, controlIndex) => void generateImageInCine(frameSession(scene, role, "edit", { instruction, controlIndex }), `correct:${scene.id}:${role}`)}
               onToggleReference={(sceneId, entityId) => mutations.commit((draft) => toggleStoryboardReference(draft, sceneId, entityId))}
               onSaveReference={onSaveApprovedFrame}
+              onApproveMany={(ids) => mutations.commit((draft) => ids.reduce((current, id) => {
+                const shot = current.scenes.find((item) => item.id === id);
+                return approveCineFrame(current, id, shot?.framesMode === "start_end" ? "start" : "single");
+              }, draft))}
+              onArchive={(ids) => mutations.commit((draft) => ({
+                ...draft,
+                scenes: draft.scenes.map((scene) => ids.includes(scene.id) ? { ...scene, archived: !scene.archived } : scene),
+              }))}
+              onReplace={(scene, role, assetId) => mutations.commit((draft) => ({
+                ...draft,
+                scenes: draft.scenes.map((item) => {
+                  if (item.id !== scene.id) return item;
+                  const current = item.frames[role] ?? { id: `cine_frame_${item.id}_${role}`, role, prompt: item.shot.action || item.title, status: "generated" as const };
+                  return { ...item, frames: { ...item.frames, [role]: { ...current, imageAssetId: assetId, status: "generated" as const } } };
+                }),
+              }))}
+              onReassignComposition={(sceneId, targetId) => mutations.commit((draft) => ({ ...draft, scenes: moveCompositionPanel(draft.scenes, sceneId, targetId) }))}
               props={safeData.universe?.props ?? []}
               reusable={safeData.universe?.reusableReferences ?? []}
             />
