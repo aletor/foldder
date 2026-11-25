@@ -108,32 +108,46 @@
 .cine-ux .plan td { padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .cine-ux .warn { color: #e6c36a; font-size: 12px; }
 .cine-ux .board { display: grid; gap: 8px; }
-.cine-ux .board.d-2 { grid-template-columns: 1fr 1fr; }
-.cine-ux .board.d-3 { grid-template-columns: repeat(3, 1fr); }
-.cine-ux .board.d-4 { grid-template-columns: repeat(4, 1fr); }
-.cine-ux .board.d-compact { grid-template-columns: repeat(6, 1fr); }
-.cine-ux .story-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
-.cine-ux .story-layout.open { grid-template-columns: minmax(0, 1fr) minmax(300px, 420px); }
-.cine-ux .story-layout.wide { grid-template-columns: minmax(0, 1fr) minmax(440px, 56vw); }
-.cine-ux .story-layout .inspector { position: static; width: auto; max-width: none; max-height: calc(100vh - 130px); }
-.cine-ux .shot-head { position: sticky; top: 0; z-index: 1; display: grid; gap: 8px; padding-bottom: 8px; background: var(--panel); }
-.cine-ux .shot-head h2 { margin: 0; font-family: "Passion One", sans-serif; font-size: 28px; font-weight: 400; }
-.cine-ux .menu { position: relative; }
-.cine-ux .menu-list { position: absolute; right: 0; top: 36px; z-index: 3; display: grid; min-width: 140px; background: #111; border: 1px solid var(--line); }
-.cine-ux .menu-list button { height: 32px; padding: 0 12px; background: transparent; border: 0; text-align: left; }
-.cine-ux .portraits { display: flex; gap: 8px; overflow: auto; margin: 8px 0; }
-.cine-ux .portraits .portrait, .cine-ux .portraits figure { width: 72px; flex: none; margin: 0; background: transparent; border: 0; color: inherit; text-align: left; }
-.cine-ux .portraits img, .cine-ux .portraits .missing { width: 72px; height: 72px; object-fit: cover; background: #171717; }
-.cine-ux .place-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.cine-ux .place { display: grid; gap: 4px; padding: 0; background: transparent; border: 0; color: inherit; text-align: left; }
-.cine-ux .place img, .cine-ux .place span { width: 100%; aspect-ratio: 16/10; object-fit: cover; background: #171717; }
-.cine-ux .place.on img, .cine-ux .place.on span { outline: 1px solid var(--accent); }
-.cine-ux .place strong { font-family: "Passion One", sans-serif; font-size: 18px; font-weight: 400; }
-.cine-ux .place em, .cine-ux .inspector h3 { color: var(--muted); font-style: normal; font-size: 12px; }
-.cine-ux .inspector h3 { margin: 14px 0 0; letter-spacing: 0.08em; text-transform: uppercase; }
-.cine-ux .inspector input { width: 100%; height: 32px; margin-top: 8px; background: transparent; border: 0; border-bottom: 1px solid var(--line); }
+.cine-ux .board.d-2 { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.cine-ux .board.d-3 { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.cine-ux .board.d-4 { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+.cine-ux .board.d-compact { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+.cine-ux .board-view, .cine-ux .direction { min-width: 0; }
+.cine-ux .board-bar, .cine-ux .direction-bar { display: flex; align-items: center; gap: 12px; min-height: 48px; margin-bottom: 12px; }
+.cine-ux .direction-bar h2, .cine-ux .direction-bar strong { margin: 0; font-family: "Passion One", sans-serif; font-size: 28px; font-weight: 400; white-space: nowrap; }
+.cine-ux .direction-bar h2 span, .cine-ux .direction-bar .note { font-family: Helvetica, "Helvetica Neue", Arial, sans-serif; font-size: 13px; font-weight: 400; color: var(--muted); }
+.cine-ux .direction-bar strong { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.cine-ux .direction { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: calc(100vh - 92px); }
+.cine-ux .direction-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; min-height: 0; border-top: 1px solid var(--line); }
+.cine-ux .viewer { min-height: 0; display: grid; place-items: center; background: #080808; padding: 24px; }
+.cine-ux .viewer img { max-width: 100%; max-height: calc(100vh - 280px); object-fit: contain; }
+.cine-ux .viewer button { background: transparent; border: 0; padding: 0; }
+.cine-ux .viewer figcaption, .cine-ux .direction-body aside { color: var(--muted); font-size: 12px; }
+.cine-ux .direction-body aside { overflow: auto; padding: 16px 16px 24px; border-left: 1px solid var(--line); }
+.cine-ux .direction-body aside .primary, .cine-ux .direction-body aside .ghost { width: 100%; margin-top: 8px; }
+.cine-ux .chips, .cine-ux .refs { display: flex; gap: 8px; overflow: auto; margin: 6px 0 14px; }
+.cine-ux .chips button, .cine-ux .chips span, .cine-ux .refs button, .cine-ux .choice { display: grid; gap: 4px; width: 72px; flex: none; padding: 0; background: transparent; border: 0; color: inherit; text-align: left; font-size: 11px; }
+.cine-ux .choice { width: 100%; grid-template-columns: 72px 1fr; align-items: center; }
+.cine-ux .chips img, .cine-ux .refs img, .cine-ux .choice img { width: 72px; height: 72px; object-fit: cover; background: #171717; }
+.cine-ux .filmstrip { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0 0; border-top: 1px solid var(--line); }
+.cine-ux .filmstrip .frame { width: 112px; flex: none; }
+.cine-ux .filmstrip .frame img, .cine-ux .filmstrip .missing { height: 64px; aspect-ratio: auto; }
+.cine-ux .badge { position: absolute; left: 6px; top: 6px; padding: 2px 6px; background: #080808; border: 1px solid var(--line); font-size: 11px; }
+.cine-ux .export { position: relative; }
+.cine-ux .export-menu { position: absolute; right: 0; top: 36px; z-index: 5; display: grid; min-width: 140px; background: #111; border: 1px solid var(--line); }
+.cine-ux .export-menu button { height: 32px; padding: 0 12px; background: transparent; border: 0; text-align: left; }
+.cine-ux .exceptions { display: grid; gap: 8px; margin: 0 0 16px; }
+.cine-ux .exceptions button { text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--line); padding: 8px 0; }
+.cine-ux .picker { position: absolute; inset: 48px 24px; z-index: 6; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: #080808; border: 1px solid var(--line); padding: 16px; }
+.cine-ux .picker header { display: flex; align-items: center; gap: 12px; }
+.cine-ux .picker h2 { margin: 0; font-family: "Passion One", sans-serif; font-size: 32px; font-weight: 400; }
+.cine-ux .picker input, .cine-ux .rename input, .cine-ux .rename select, .cine-ux .direction-body aside input { height: 32px; background: transparent; border: 0; border-bottom: 1px solid var(--line); color: inherit; }
+.cine-ux .picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; overflow: auto; margin-top: 16px; }
+.cine-ux .quiet { display: flex; gap: 12px; margin-top: 8px; }
+.cine-ux .details p { margin: 8px 0; }
 @media (max-width: 1100px) {
-  .cine-ux .story-layout.open, .cine-ux .story-layout.wide { grid-template-columns: minmax(0, 1fr); }
+  .cine-ux .direction-body { grid-template-columns: 1fr; }
+  .cine-ux .direction { height: auto; }
 }
 .cine-ux .frame img, .cine-ux .frame .missing { width: 100%; aspect-ratio: 16/9; object-fit: contain; background: #000; }
 .cine-ux [data-selected="true"] { outline: 1px solid var(--accent); outline-offset: 2px; }

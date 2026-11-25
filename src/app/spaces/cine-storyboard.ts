@@ -276,7 +276,9 @@ function selectReferences(scene: CineScene, previous: CineScene | undefined, lin
   }
   const style = library.looks.find((item) => libraryMaster(item).assetId);
   const styleAsset = style ? libraryMaster(style) : undefined;
-  if (style && styleAsset?.assetId && !required.some((pick) => pick.assetId === styleAsset.assetId)) {
+  const styleText = fold(`${style?.name || ""} ${style?.description || ""}`);
+  const foreignIdentity = library.characters.some((person) => !scene.characters.includes(person.id) && fold(person.name).length > 2 && styleText.includes(fold(person.name)));
+  if (style && styleAsset?.assetId && !foreignIdentity && !required.some((pick) => pick.assetId === styleAsset.assetId)) {
     optional.splice(Math.min(1, optional.length), 0, {
       entityId: style.id,
       entityKind: "look",

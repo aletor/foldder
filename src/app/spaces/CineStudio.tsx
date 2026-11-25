@@ -114,7 +114,7 @@ import { chooseCineSeriesProduction, commitCineIndividualProduction, convertCine
 import { applyChapterAnalysis, chapterSceneBlocked, commitChapterView, deliverOriginFrame, deliverOriginVideo, markOriginFrameStatus, projectChapterStudio } from "./cine-chapters";
 import { interpretChapter } from "./cine-script";
 import { saveFrameAsReusableReference } from "./cine-library";
-import { libraryMaster, libraryPromptScope, type LibraryGenerateRequest } from "./cine-library";
+import { libraryMaster, libraryPromptScope, updateLibraryEntity, type LibraryGenerateRequest } from "./cine-library";
 import { geminiGenerateWithServerProgress } from "@/lib/gemini-generate-stream-client";
 import { stableKnowledgeFileUrlFromKey, tryExtractKnowledgeFilesKeyFromUrl } from "@/lib/s3-media-hydrate";
 import {
@@ -190,6 +190,7 @@ export type CineStudioProps = {
   sceneBlocked?: (scene: CineScene) => string | null;
   onSaveApprovedFrame?: (scene: CineScene, role: CineFrame["role"]) => void;
   onConfirmArtDirection?: () => void;
+  onRenameResource?: (kind: "character" | "location" | "prop", id: string, patch: { name?: string; type?: CineBackground["type"] }) => void;
   scriptMode?: "literary" | "technical" | "mixed";
   onInterpretTechnical?: () => void;
   cinematicTab?: "storyboard" | "output";
@@ -973,6 +974,7 @@ export function CineStudio({
   sceneBlocked,
   onSaveApprovedFrame,
   onConfirmArtDirection,
+  onRenameResource,
   scriptMode = "literary",
   onInterpretTechnical,
   cinematicTab,
@@ -2013,6 +2015,11 @@ export function CineStudio({
                 rootRef.current = next;
                 onChange(next);
               }}
+              onRenameResource={(kind, id, patch) => {
+                const next = updateLibraryEntity(rootRef.current, kind, id, patch);
+                rootRef.current = next;
+                onChange(next);
+              }}
               onSaveApprovedFrame={(scene, role) => {
                 const frame = scene.frames[role];
                 const assetId = frame?.approvedImageAssetId || frame?.editedImageAssetId || frame?.imageAssetId;
@@ -2149,6 +2156,7 @@ export function CineStudio({
                   document: { ...scene.document, placeLocked: true },
                 } : scene),
               }))}
+              onRenameResource={onRenameResource ?? ((kind, id, patch) => mutations.commit((draft) => updateLibraryEntity(draft, kind, id, patch)))}
               props={safeData.universe?.props ?? []}
               reusable={safeData.universe?.reusableReferences ?? []}
             />

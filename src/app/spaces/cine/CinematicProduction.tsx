@@ -16,32 +16,68 @@ import {
 import { getEffectiveCineFrameAsset } from "../cine-engine";
 import { assembleCineFrameRequest } from "../cine-frame-request";
 import { libraryMaster } from "../cine-library";
-import { rankLocations } from "../cine-shot-resolve";
+import { placeLooksExterior, rankLocations, shotReadsInterior } from "../cine-shot-resolve";
 import { planChapterStoryboard, storyboardCostLabel, storyboardDecisions, storyboardExportShots, storyboardJobs, type StoryboardJob } from "../cine-storyboard";
 import { storyboardPdf, storyboardZip } from "../cine-storyboard-export";
+
+type Need = "place" | "reference" | "generate" | "review" | "approved" | "generating" | "error";
+type PickerKind = "place" | "character" | "prop";
 
 function srcOf(assetId?: string) {
   if (!assetId) return undefined;
   return /^(https?:|data:|blob:|\/)/.test(assetId) ? assetId : undefined;
 }
 
-function shortTitle(scene: CineScene): string {
-  const sentence = (scene.shot.action || scene.title || "").split(/[.。]/)[0]?.trim() || scene.title;
-  return sentence.length > 68 ? `${sentence.slice(0, 65)}…` : sentence;
+function presentName(name?: string): string {
+  const value = name?.trim() || "";
+  if (!value) return "";
+  if (/^(AI_Space_Output_|gemini_|imagen_)\d+/i.test(value)) return "Sin nombre";
+  return value;
 }
 
-function cardState(scene: CineScene): string {
-  const frame = scene.frames[primary(scene)];
-  if (frame?.status === "generating") return "Generando";
-  if (frame?.status === "error") return "Error";
-  if (frame?.status === "approved") return "Aprobado";
-  if (getEffectiveCineFrameAsset(frame)) return "Pendiente de aprobación";
-  if (!scene.characters.length || !scene.backgroundId) return "Necesita revisión";
-  return "Preparado para generar";
+function shotTitle(scene: CineScene): string {
+  const current = scene.title?.trim() || "";
+  if (current && !/^plano\s+\d+/i.test(current) && current.length <= 42) return current;
+  const clause = (scene.shot.action || "").replace(/\s+/g, " ").split(/[,.]/)[0]?.trim() || "";
+  const words = clause.split(" ").slice(0, 6).join(" ");
+  if (!words) return `Plano ${scene.order}`;
+  const text = words.charAt(0).toUpperCase() + words.slice(1);
+  return text.length > 42 ? `${text.slice(0, 40)}…` : text;
 }
 
 function primary(scene: CineScene): CineFrame["role"] {
   return scene.framesMode === "start_end" ? "start" : "single";
+}
+
+function shotNeed(scene: CineScene, characters: CineCharacter[]): Need {
+  const frame = scene.frames[primary(scene)];
+  if (frame?.status === "generating") return "generating";
+  if (frame?.status === "error") return "error";
+  if (frame?.status === "approved") return "approved";
+  if (getEffectiveCineFrameAsset(frame)) return "review";
+  if (shotReadsInterior(scene) && !scene.backgroundId) return "place";
+  const missingFace = scene.characters.some((id) => !libraryMaster(characters.find((item) => item.id === id)).assetId);
+  if (!scene.characters.length || missingFace) return "reference";
+  return "generate";
+}
+
+const NEED_LABEL: Record<Need, string> = {
+  place: "Falta decorado",
+  reference: "Falta referencia",
+  generate: "Pendiente de generar",
+  review: "Pendiente de aprobación",
+  approved: "Aprobado",
+  generating: "Generando",
+  error: "Error",
+};
+
+function refKind(kind: string): string {
+  if (kind === "character") return "Personaje";
+  if (kind === "location") return "Decorado";
+  if (kind === "prop") return "Atrezo";
+  if (kind === "style") return "Estilo";
+  if (kind === "composition") return "Composición";
+  return "Continuidad";
 }
 
 export function CinematicStoryboard({
@@ -52,26 +88,26 @@ export function CinematicStoryboard({
   message,
   onGenerate,
   onApprove,
-  onEdit,
   onGeneratePending,
   onPrepare,
   onRunJobs,
   onPause,
   onCorrect,
-  onToggleReference,
   onSaveReference,
   onApproveMany,
   onArchive,
   onReplace,
-  onReassignComposition,
   direction,
   looks = [],
-  onConfirmDirection,
   onAssignLocation,
   onUpdateShot,
   onApplyPlace,
+  onRenameResource,
   props = [],
   reusable = [],
+  startOn,
+  startPicker,
+  startExceptions = false,
 }: {
   scenes: CineScene[];
   characters: CineCharacter[];
@@ -98,304 +134,283 @@ export function CinematicStoryboard({
   onAssignLocation?: (sceneId: string, locationId: string) => void;
   onUpdateShot?: (sceneId: string, patch: { characters?: string[]; backgroundId?: string; propIds?: string[]; placeLocked?: boolean; castLocked?: boolean }) => void;
   onApplyPlace?: (sceneIds: string[], locationId: string) => void;
+  onRenameResource?: (kind: "character" | "location" | "prop", id: string, patch: { name?: string; type?: CineBackground["type"] }) => void;
   props?: CineProp[];
   reusable?: NonNullable<CineNodeData["universe"]>["reusableReferences"];
+  startOn?: string;
+  startPicker?: PickerKind;
+  startExceptions?: boolean;
 }) {
-  const [density, setDensity] = useState<"2" | "3" | "4" | "compact">("4");
+  const [density, setDensity] = useState<"2" | "3" | "4" | "compact">("3");
   const [list, setList] = useState(false);
-  const [selected, setSelected] = useState("");
+  const [filter, setFilter] = useState<"all" | Need>("all");
+  const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
-  const [prompt, setPrompt] = useState(false);
+  const [selected, setSelected] = useState(startOn ?? "");
+  const [direct, setDirect] = useState(Boolean(startOn));
+  const [picker, setPicker] = useState<{ kind: PickerKind; sceneIds: string[] } | null>(startPicker ? { kind: startPicker, sceneIds: startOn ? [startOn] : [] } : null);
+  const [exceptions, setExceptions] = useState(startExceptions);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [details, setDetails] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
   const [briefing, setBriefing] = useState(false);
   const [correction, setCorrection] = useState("");
-  const [selectionNote, setSelectionNote] = useState("");
   const [zoom, setZoom] = useState<string | null>(null);
-  const [frameRole, setFrameRole] = useState<CineFrame["role"]>("single");
-  const [controlIndex, setControlIndex] = useState<number | undefined>(undefined);
-  const [summary, setSummary] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
-  const [wide, setWide] = useState(false);
-  const [placeQuery, setPlaceQuery] = useState("");
-  const [advanced, setAdvanced] = useState(false);
+  const [query, setQuery] = useState("");
+  const [note, setNote] = useState("");
   const visible = scenes.filter((item) => !item.archived);
   const archived = scenes.filter((item) => item.archived);
-  const plan = useMemo(() => planChapterStoryboard({
-    characters,
-    backgrounds,
-    scenes: visible,
-    universe: { characters: [], locations: [], props, voices: [], lookRefs: [], reusableReferences: reusable },
-  } as unknown as CineNodeData), [backgrounds, characters, props, reusable, visible]);
+  const needs = useMemo(() => new Map(visible.map((scene) => [scene.id, shotNeed(scene, characters)])), [characters, visible]);
+  const shown = visible.filter((scene) => filter === "all" || needs.get(scene.id) === filter);
   const decisions = useMemo(() => storyboardDecisions({
     characters,
     backgrounds,
     scenes: visible,
     universe: { characters, locations: backgrounds, props, voices: [], lookRefs: looks, reusableReferences: reusable },
   } as unknown as CineNodeData, visible), [backgrounds, characters, looks, props, reusable, visible]);
-  const scene = visible.find((item) => item.id === selected) ?? visible.find((item) => item.id === scenes.find((entry) => entry.id === selected)?.id);
-  const role = scene ? (scene.framesMode === "start_end" ? frameRole === "single" ? "start" : frameRole : "single") : "single";
-  const frame = controlIndex != null ? scene?.frames.controls?.[controlIndex] : scene?.frames[role];
-  const image = srcOf(getEffectiveCineFrameAsset(frame));
-  const shotPlan = plan.shots.find((item) => item.sceneId === scene?.id);
+  const counts = {
+    approved: visible.filter((scene) => needs.get(scene.id) === "approved").length,
+    review: visible.filter((scene) => needs.get(scene.id) === "review").length,
+    ready: visible.filter((scene) => needs.get(scene.id) === "generate").length,
+    blocked: visible.filter((scene) => needs.get(scene.id) === "place" || needs.get(scene.id) === "reference").length,
+  };
+  const seconds = visible.reduce((sum, item) => sum + (item.durationSeconds ?? item.shot.durationSeconds ?? 0), 0);
+  const scene = visible.find((item) => item.id === selected);
   const index = scene ? visible.findIndex((item) => item.id === scene.id) : -1;
-  const run = (jobs: StoryboardJob[]) => (onRunJobs ? onRunJobs(jobs) : onGeneratePending());
-  const scheme = srcOf(scene?.compositionPanel?.assetId);
-  const frameRequest = scene && direction ? assembleCineFrameRequest({
+  const role = scene ? primary(scene) : "single";
+  const frame = scene?.frames[role];
+  const image = srcOf(getEffectiveCineFrameAsset(frame));
+  const sketch = srcOf(scene?.compositionPanel?.assetId);
+  const need = scene ? needs.get(scene.id) ?? "generate" : "generate";
+  const plan = useMemo(() => planChapterStoryboard({
+    characters,
+    backgrounds,
+    scenes: visible,
+    visualDirection: direction,
+    universe: { characters, locations: backgrounds, props, voices: [], lookRefs: looks, reusableReferences: reusable },
+  } as unknown as CineNodeData, visible), [backgrounds, characters, direction, looks, props, reusable, visible]);
+  const request = scene && direction ? assembleCineFrameRequest({
     characters,
     backgrounds,
     scenes: visible,
     visualDirection: direction,
     universe: { characters, locations: backgrounds, props, voices: [], lookRefs: looks, reusableReferences: reusable },
   } as unknown as CineNodeData, scene, role) : null;
-  const approvePicked = () => {
-    const chosen = visible.filter((item) => picked.includes(item.id));
-    const ready = chosen.filter((item) => srcOf(getEffectiveCineFrameAsset(item.frames[primary(item)])));
-    const skipped = chosen.length - ready.length;
-    if (onApproveMany) onApproveMany(ready.map((item) => item.id));
-    else ready.forEach((item) => onApprove(item, primary(item)));
-    setSelectionNote(skipped ? `${skipped} planos no tienen fotograma y no se han aprobado.` : ready.length ? "Fotogramas aprobados." : "No hay planos seleccionados con fotograma.");
+  const openShot = (id: string) => { setSelected(id); setDirect(true); setDetails(false); setAdvanced(false); setPicker(null); };
+  const go = (step: number) => {
+    const next = visible[index + step];
+    if (next) openShot(next.id);
   };
+  const run = (jobs: StoryboardJob[]) => (onRunJobs ? onRunJobs(jobs) : onGeneratePending());
   const download = async (kind: "compact" | "detailed" | "zip") => {
     const shots = storyboardExportShots(visible.filter((item) => !picked.length || picked.includes(item.id)), { framing: CINE_SHOT_LABELS, camera: CINE_CAMERA_MOVEMENT_LABELS });
-    if (kind === "zip") {
-      const blob = await storyboardZip(shots, []);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "storyboard.zip";
-      link.click();
-      URL.revokeObjectURL(url);
-      return;
-    }
-    const blob = storyboardPdf(shots, kind);
+    const blob = kind === "zip" ? await storyboardZip(shots, []) : storyboardPdf(shots, kind);
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = kind === "compact" ? "storyboard-compacto.pdf" : "storyboard-planos.pdf";
+    link.download = kind === "zip" ? "storyboard.zip" : kind === "compact" ? "storyboard.pdf" : "storyboard-planos.pdf";
     link.click();
     URL.revokeObjectURL(url);
   };
+  const primaryAction = () => {
+    if (counts.blocked) { setExceptions(true); return; }
+    if (counts.review && !counts.ready) { const first = visible.find((item) => needs.get(item.id) === "review"); if (first) openShot(first.id); return; }
+    onPrepare?.();
+    setBriefing(true);
+  };
+  const primaryLabel = counts.blocked ? "Resolver pendientes" : counts.review && !counts.ready ? "Revisar storyboard" : counts.ready || counts.review ? "Generar pendientes" : "Preparar storyboard";
 
-  if (!visible.length && !archived.length) {
-    return <p className="note">Todavía no hay planos. Interpreta el guion para construir el storyboard.</p>;
-  }
+  if (!visible.length && !archived.length) return <p className="note">Todavía no hay planos. Interpreta el guion para construir el storyboard.</p>;
 
-  const seconds = visible.reduce((sum, item) => sum + (item.durationSeconds ?? item.shot.durationSeconds ?? 0), 0);
-  const readyCount = visible.filter((item) => cardState(item) === "Preparado para generar" || cardState(item) === "Pendiente de aprobación" || cardState(item) === "Aprobado").length;
-  const placeDecision = decisions.find((item) => item.id === "place");
-  const rankedPlaces = scene ? rankLocations(scene, backgrounds) : backgrounds.map((item) => ({ id: item.id, score: item.type === "exterior" ? -1 : 1 }));
-  const shownPlaces = rankedPlaces
-    .map((item) => backgrounds.find((place) => place.id === item.id))
-    .filter((item): item is CineBackground => Boolean(item))
-    .filter((item) => !placeQuery.trim() || item.name.toLowerCase().includes(placeQuery.trim().toLowerCase()));
-  const relevantProps = props.filter((item) => scene?.propIds?.includes(item.id) || (scene && (scene.shot.action || "").toLowerCase().includes(item.name.toLowerCase())));
+  const card = (item: CineScene, compact = false) => {
+    const state = needs.get(item.id) ?? "generate";
+    const still = srcOf(getEffectiveCineFrameAsset(item.frames[primary(item)]));
+    const panel = srcOf(item.compositionPanel?.assetId);
+    return (
+      <button type="button" key={item.id} className={`frame${selected === item.id ? " on" : ""}${picked.includes(item.id) ? " picked" : ""}`} onClick={() => selecting ? setPicked((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]) : openShot(item.id)}>
+        {still ? <img src={still} alt="" /> : panel ? <img src={panel} alt="" /> : <span className="missing" />}
+        {!still && panel ? <span className="badge">Composición</span> : null}
+        {compact ? <span className="meta"><b>{item.order}</b><em>{NEED_LABEL[state]}</em></span> : <span className="meta"><b>{item.order}</b><em>{item.durationSeconds ?? item.shot.durationSeconds ?? "—"} s · {NEED_LABEL[state]}</em><strong>{shotTitle(item)}</strong></span>}
+      </button>
+    );
+  };
 
   return (
-    <div>
-      <div className="head">
-        <div>
-          <p className="note">{visible.length} planos · {seconds} s · {readyCount} listos</p>
-          <div className="filters">
-            <button type="button" aria-current={!list ? "page" : undefined} onClick={() => setList(false)}>Galería</button>
-            <button type="button" aria-current={list ? "page" : undefined} onClick={() => setList(true)}>Lista</button>
-            <label className="note">Tamaño
-              <select aria-label="Tamaño de miniaturas" className="plain" value={density} onChange={(event) => { setDensity(event.target.value as typeof density); setList(false); }}>
+    <div className={direct ? "direction" : "board-view"}>
+      {direct && scene ? (
+        <>
+          <header className="direction-bar">
+            <button type="button" className="ghost" onClick={() => { setDirect(false); setPicker(null); }}>Storyboard</button>
+            <h2>Plano {scene.order} <span>de {visible.length}</span></h2>
+            <strong>{shotTitle(scene)}</strong>
+            <span className="note">{scene.durationSeconds ?? scene.shot.durationSeconds ?? "—"} s · {NEED_LABEL[need]}</span>
+            <span className="spacer" />
+            <button type="button" className="icon" aria-label="Plano anterior" disabled={index <= 0} onClick={() => go(-1)}>←</button>
+            <button type="button" className="icon" aria-label="Plano siguiente" disabled={index >= visible.length - 1} onClick={() => go(1)}>→</button>
+          </header>
+          <div className="direction-body">
+            <div className="viewer">
+              {image ? <button type="button" onClick={() => setZoom(image)}><img src={image} alt={shotTitle(scene)} /></button> : sketch ? <figure><img src={sketch} alt="Esquema de composición" /><figcaption>Referencia de composición. No es el fotograma.</figcaption></figure> : <p>{NEED_LABEL[need]}</p>}
+            </div>
+            <aside>
+              <p className="note">En cuadro</p>
+              <div className="chips">
+                {scene.characters.map((id) => {
+                  const person = characters.find((item) => item.id === id);
+                  const face = srcOf(libraryMaster(person).assetId);
+                  return <button type="button" key={id} onClick={() => onUpdateShot?.(scene.id, { characters: scene.characters.filter((item) => item !== id), castLocked: true })}>{face ? <img src={face} alt="" /> : null}<span>{presentName(person?.name)}</span></button>;
+                })}
+                <button type="button" onClick={() => { setQuery(""); setPicker({ kind: "character", sceneIds: [scene.id] }); }}>Añadir</button>
+              </div>
+              <p className="note">Decorado</p>
+              <button type="button" className="choice" onClick={() => { setQuery(""); setPicker({ kind: "place", sceneIds: [scene.id] }); }}>
+                {srcOf(libraryMaster(backgrounds.find((item) => item.id === scene.backgroundId)).assetId) ? <img src={srcOf(libraryMaster(backgrounds.find((item) => item.id === scene.backgroundId)).assetId)} alt="" /> : null}
+                <span>{presentName(backgrounds.find((item) => item.id === scene.backgroundId)?.name) || "Elegir decorado"}</span>
+              </button>
+              <p className="note">Atrezo</p>
+              <div className="chips">
+                {props.filter((item) => scene.propIds?.includes(item.id) || (scene.shot.action || "").toLowerCase().includes(item.name.toLowerCase())).map((item) => (
+                  <span key={item.id}>{srcOf(libraryMaster(item).assetId) ? <img src={srcOf(libraryMaster(item).assetId)} alt="" /> : null}{presentName(item.name)}</span>
+                ))}
+                <button type="button" onClick={() => { setQuery(""); setPicker({ kind: "prop", sceneIds: [scene.id] }); }}>Añadir</button>
+              </div>
+              <p className="note">Se enviará al modelo</p>
+              <div className="refs">
+                {request?.references.map((item) => (
+                  <button type="button" key={`${item.kind}-${item.id}`} onClick={() => { const src = srcOf(item.assetId); if (src) setZoom(src); }}>
+                    {srcOf(item.assetId) ? <img src={srcOf(item.assetId)} alt="" /> : <span>{refKind(item.kind)}</span>}
+                    <em>{refKind(item.kind)}</em>
+                  </button>
+                ))}
+              </div>
+              {request?.blocked ? <p className="note">{request.blocked}</p> : null}
+              {message ? <p className="note">{message}</p> : null}
+              <button type="button" className="primary" disabled={Boolean(generatingTarget) || (need === "generate" && Boolean(request?.blocked))} onClick={() => {
+                if (need === "place" || need === "reference") { setQuery(""); setPicker({ kind: need === "place" ? "place" : "character", sceneIds: [scene.id] }); return; }
+                if (need === "review") { onApprove(scene, role); return; }
+                if (need === "approved") { go(1); return; }
+                onGenerate(scene, role);
+              }}>
+                {need === "place" ? "Elegir decorado" : need === "reference" ? "Resolver referencia" : need === "review" ? "Aprobar fotograma" : need === "approved" ? "Siguiente plano" : generatingTarget ? "Generando" : "Generar fotograma"}
+              </button>
+              {image ? <button type="button" className="ghost" onClick={() => setCorrection((value) => value || "")}>Corregir imagen</button> : null}
+              {image && onCorrect ? <label className="block">Instrucción<input aria-label="Corrección del fotograma" value={correction} onChange={(event) => setCorrection(event.target.value)} placeholder="Mantén la composición y corrige el rostro" /></label> : null}
+              {image && onCorrect && correction.trim() ? <button type="button" className="ghost" disabled={Boolean(generatingTarget)} onClick={() => { onCorrect(scene, role, correction.trim()); setCorrection(""); }}>Aplicar corrección</button> : null}
+              <div className="quiet">
+                {image ? <button type="button" className="text-btn" onClick={() => onGenerate(scene, role)}>Regenerar</button> : null}
+                {image ? <a className="text-btn" href={image} download={`plano-${scene.order}.png`}>Descargar</a> : null}
+                {onReplace ? <label className="text-btn">Sustituir<input aria-label="Sustituir fotograma" type="file" accept="image/*" className="is-hidden" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (!file) return; const reader = new FileReader(); reader.onload = () => onReplace(scene, role, String(reader.result || "")); reader.readAsDataURL(file); }} /></label> : null}
+              </div>
+              {frame?.versions?.length ? <div className="refs">{frame.versions.map((version) => <button type="button" key={version.id} onClick={() => { if (version.assetId) onReplace?.(scene, role, version.assetId); }}>{srcOf(version.assetId) ? <img src={srcOf(version.assetId)} alt="" /> : <span>Versión</span>}<em>Versión</em></button>)}</div> : null}
+              <button type="button" className="fold" aria-expanded={details} onClick={() => setDetails((value) => !value)}>Detalles del plano</button>
+              {details ? <div className="details"><p>{scene.shot.action}</p><p className="note">{CINE_SHOT_LABELS[scene.shot.shotType]} · {CINE_CAMERA_MOVEMENT_LABELS[scene.shot.cameraMovementType ?? "none"]}</p><p className="note">{scene.voiceOver || "Sin locución"}</p>{scene.document?.postNotes ? <p className="note">Posproducción: {scene.document.postNotes}</p> : null}</div> : null}
+              <button type="button" className="fold" aria-expanded={advanced} onClick={() => setAdvanced((value) => !value)}>Configuración avanzada</button>
+              {advanced ? <p className="note">{frame?.prompt || request?.prompt || "El prompt se prepara al generar."}{onSaveReference && image ? <button type="button" className="text-btn" onClick={() => onSaveReference(scene, role)}>Guardar referencia</button> : null}</p> : null}
+            </aside>
+          </div>
+          <div className="filmstrip" aria-label="Planos del capítulo">
+            {visible.map((item) => card(item, true))}
+          </div>
+        </>
+      ) : (
+        <>
+          <header className="board-bar">
+            <p className="note">{counts.approved} {counts.approved === 1 ? "aprobado" : "aprobados"} · {counts.review} por revisar · {counts.ready} por generar{counts.blocked ? ` · ${counts.blocked} con incidencia` : ""}</p>
+            <div className="filters">
+              <button type="button" aria-current={!list ? "page" : undefined} onClick={() => setList(false)}>Galería</button>
+              <button type="button" aria-current={list ? "page" : undefined} onClick={() => setList(true)}>Lista</button>
+              <select aria-label="Tamaño de miniaturas" className="plain" value={density} onChange={(event) => setDensity(event.target.value as typeof density)}>
                 <option value="2">Grande</option>
                 <option value="3">Media</option>
-                <option value="4">Cuadrícula</option>
+                <option value="4">Pequeña</option>
                 <option value="compact">Compacta</option>
               </select>
-            </label>
-          </div>
-        </div>
-        <div className="row">
-          <div className="menu">
-            <button type="button" className="ghost" aria-expanded={exportOpen} onClick={() => setExportOpen((value) => !value)}>Exportar</button>
-            {exportOpen ? (
-              <div className="menu-list" role="menu">
-                <button type="button" onClick={() => { setExportOpen(false); void download("compact"); }}>PDF</button>
-                <button type="button" onClick={() => { setExportOpen(false); void download("detailed"); }}>PDF plano</button>
-                <button type="button" onClick={() => { setExportOpen(false); void download("zip"); }}>ZIP</button>
-              </div>
-            ) : null}
-          </div>
-          <button type="button" className="primary" onClick={() => { onPrepare?.(); setSummary(true); }}>Preparar storyboard</button>
-        </div>
-      </div>
-      {message && !scene ? <p className="note">{message}</p> : null}
-      {picked.length ? (
-        <div className="row">
-          <p className="note">{picked.length} seleccionados</p>
-          <button type="button" className="ghost" onClick={approvePicked}>Aprobar</button>
-          <button type="button" className="ghost" onClick={() => { onPrepare?.(); setBriefing(true); }}>Generar</button>
-          <button type="button" className="ghost" onClick={() => void download("zip")}>Descargar</button>
-          {onArchive ? <button type="button" className="ghost" onClick={() => { onArchive(picked); setPicked([]); }}>Archivar</button> : null}
-        </div>
-      ) : null}
-      {selectionNote ? <p className="note">{selectionNote}</p> : null}
-      {archived.length && onArchive ? <button type="button" className="text-btn" onClick={() => onArchive(archived.map((item) => item.id))}>{archived.length} archivados · recuperar</button> : null}
-      {list ? (
-        <table className="plan">
-          <tbody>
-            {visible.map((item) => (
-              <tr key={item.id}><td>{item.order}</td><td>{item.durationSeconds ?? item.shot.durationSeconds ?? "—"} s</td><td>{item.title}</td><td>{item.shot.action || item.visualSummary}</td></tr>
-            ))}
-          </tbody>
-        </table>
-      ) : (
-        <div className={`story-layout${scene ? " open" : ""}${wide ? " wide" : ""}`}>
-        <div className={`board d-${density}`}>
-          {visible.map((item) => {
-            const shotRole = primary(item);
-            const shotImage = srcOf(getEffectiveCineFrameAsset(item.frames[shotRole]));
-            const sketch = srcOf(item.compositionPanel?.assetId);
-            const state = cardState(item);
-            return (
-              <button type="button" key={item.id} className={`frame${scene?.id === item.id ? " on" : ""}${picked.includes(item.id) ? " picked" : ""}`} onClick={() => { setSelected(item.id); setFrameRole(shotRole); setControlIndex(undefined); setAdvanced(false); }}>
-                {shotImage ? <img src={shotImage} alt="" /> : <span className="missing">{state}</span>}
-                {!shotImage && sketch ? <span className="note">Esquema</span> : null}
-                <span className="meta"><b onClick={(event) => { event.stopPropagation(); setPicked((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]); }}>{item.order}</b><em>{item.durationSeconds ?? item.shot.durationSeconds ?? "—"} s · {state}</em><strong>{shortTitle(item)}</strong></span>
-              </button>
-            );
-          })}
-        </div>
-      {scene ? (
-        <aside className="inspector">
-          <div className="shot-head">
-            <div className="row">
-              <h2>Plano {scene.order}</h2>
-              <span className="note">{scene.durationSeconds ?? scene.shot.durationSeconds ?? "—"} s · {cardState(scene)}</span>
-              <span className="spacer" />
-              <button type="button" className="ghost" disabled={index <= 0} onClick={() => { const next = visible[index - 1]; if (next) { setSelected(next.id); setFrameRole(primary(next)); } }}>Anterior</button>
-              <button type="button" className="ghost" disabled={index < 0 || index >= visible.length - 1} onClick={() => { const next = visible[index + 1]; if (next) { setSelected(next.id); setFrameRole(primary(next)); } }}>Siguiente</button>
-              <button type="button" className="ghost" onClick={() => setWide((value) => !value)}>{wide ? "Reducir" : "Ampliar"}</button>
-              <button type="button" className="icon" aria-label="Cerrar plano" onClick={() => setSelected("")}>×</button>
+              <select aria-label="Filtrar por estado" className="plain" value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)}>
+                <option value="all">Todos</option>
+                <option value="place">Falta decorado</option>
+                <option value="reference">Falta referencia</option>
+                <option value="generate">Por generar</option>
+                <option value="review">Por aprobar</option>
+                <option value="approved">Aprobados</option>
+              </select>
+              <button type="button" aria-current={selecting ? "page" : undefined} onClick={() => { setSelecting((value) => !value); setPicked([]); }}>Seleccionar</button>
             </div>
-            <button type="button" className="primary" disabled={Boolean(generatingTarget) || Boolean(frameRequest?.blocked)} onClick={() => image ? onApprove(scene, role) : onGenerate(scene, role)}>
-              {generatingTarget ? "Generando" : image ? "Aprobar fotograma" : "Generar fotograma"}
-            </button>
-            {frameRequest?.blocked ? <p className="note">{frameRequest.blocked}</p> : null}
-            {message ? <p className="note">{message}</p> : null}
-          </div>
-          {image ? <button type="button" onClick={() => setZoom(image)}><img src={image} alt="Fotograma generado" style={{ width: "100%", aspectRatio: "16/9", objectFit: "contain", background: "#000" }} /></button> : <p className="note">{cardState(scene)}. {scheme ? "El esquema de abajo es solo composición." : "Prepara el plano y genera el fotograma."}</p>}
-          {image ? (
-            <div className="row">
-              <button type="button" className="ghost" onClick={() => onGenerate(scene, role)}>Regenerar</button>
-              {image ? <a className="ghost" href={image} download={`plano-${scene.order}.png`}>Descargar</a> : null}
-              {onReplace ? <label className="ghost">Sustituir<input aria-label="Sustituir fotograma" type="file" accept="image/*" className="is-hidden" onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (!file) return;
-                const reader = new FileReader();
-                reader.onload = () => onReplace(scene, role, String(reader.result || ""));
-                reader.readAsDataURL(file);
-              }} /></label> : null}
-              <button type="button" className="ghost" disabled={!image} onClick={() => image && setZoom(image)}>Ampliar</button>
+            <span className="spacer" />
+            <div className="export">
+              <button type="button" className="ghost" aria-expanded={exportOpen} onClick={() => setExportOpen((value) => !value)}>Exportar</button>
+              {exportOpen ? <div className="export-menu" role="menu"><button type="button" onClick={() => { setExportOpen(false); void download("compact"); }}>PDF</button><button type="button" onClick={() => { setExportOpen(false); void download("detailed"); }}>PDF plano</button><button type="button" onClick={() => { setExportOpen(false); void download("zip"); }}>ZIP</button></div> : null}
             </div>
+            <button type="button" className="ghost" onClick={() => onPrepare?.()}>Preparar</button>
+            <button type="button" className="primary" onClick={primaryAction}>{primaryLabel}</button>
+          </header>
+          {picked.length ? <div className="row"><span className="note">{picked.length} seleccionados</span><button type="button" className="ghost" onClick={() => { const ready = visible.filter((item) => picked.includes(item.id) && needs.get(item.id) === "review"); const skipped = picked.length - ready.length; if (onApproveMany) onApproveMany(ready.map((item) => item.id)); else ready.forEach((item) => onApprove(item, primary(item))); setNote(skipped ? `${skipped} no están pendientes de aprobación y no se han aprobado.` : "Fotogramas aprobados."); }}>Aprobar</button><button type="button" className="ghost" onClick={() => setBriefing(true)}>Generar</button>{onArchive ? <button type="button" className="ghost" onClick={() => { onArchive(picked); setPicked([]); }}>Archivar</button> : null}</div> : null}
+          {note ? <p className="note">{note}</p> : null}
+          {message ? <p className="note">{message}</p> : null}
+          {exceptions && decisions.length ? (
+            <section className="exceptions">
+              {decisions.map((item) => <button type="button" key={item.id} onClick={() => { if (item.id === "place") { setQuery(""); setPicker({ kind: "place", sceneIds: item.sceneIds }); return; } const first = item.sceneIds[0]; if (first) openShot(first); }}>{item.label}</button>)}
+              <button type="button" className="text-btn" onClick={() => setExceptions(false)}>Cerrar</button>
+            </section>
           ) : null}
-          {image && onCorrect ? (
-            <label className="block">Corregir con IA
-              <input aria-label="Corrección del fotograma" value={correction} onChange={(event) => setCorrection(event.target.value)} placeholder="Mantén la composición y corrige el rostro para que coincida con Lara" />
-            </label>
-          ) : null}
-          {image && onCorrect ? <button type="button" className="ghost" disabled={!correction.trim() || Boolean(generatingTarget)} onClick={() => { onCorrect(scene, role, correction.trim(), controlIndex); setCorrection(""); }}>Aplicar corrección</button> : null}
-          <h3>Personajes</h3>
-          <div className="portraits">
-            {scene.characters.map((id) => {
-              const person = characters.find((item) => item.id === id);
-              const face = srcOf(libraryMaster(person).assetId);
-              return <button type="button" key={id} className="portrait" onClick={() => onUpdateShot?.(scene.id, { characters: scene.characters.filter((item) => item !== id), castLocked: true })}>{face ? <img src={face} alt="" /> : <span className="missing">{person?.name || "Personaje"}</span>}<span>{person?.name}</span></button>;
-            })}
-          </div>
-          <div className="portraits">
-            {characters.filter((item) => !scene.characters.includes(item.id)).slice(0, 8).map((item) => {
-              const face = srcOf(libraryMaster(item).assetId);
-              return <button type="button" key={item.id} className="portrait" onClick={() => onUpdateShot?.(scene.id, { characters: [...scene.characters, item.id], castLocked: true })}>{face ? <img src={face} alt="" /> : <span className="missing">{item.name}</span>}<span>{item.name}</span></button>;
-            })}
-          </div>
-          <h3>Decorado</h3>
-          <input aria-label="Buscar decorado" value={placeQuery} onChange={(event) => setPlaceQuery(event.target.value)} placeholder="Buscar" />
-          <div className="place-grid">
-            {shownPlaces.slice(0, 8).map((item) => {
-              const thumb = srcOf(libraryMaster(item).assetId);
-              return <button type="button" key={item.id} className={scene.backgroundId === item.id ? "place on" : "place"} onClick={() => (onUpdateShot ? onUpdateShot(scene.id, { backgroundId: item.id, placeLocked: true }) : onAssignLocation?.(scene.id, item.id))}><span>{thumb ? <img src={thumb} alt="" /> : item.name}</span><strong>{item.name}</strong><em>{item.type === "exterior" ? "Exterior" : item.type === "interior" ? "Interior" : ""}</em></button>;
-            })}
-          </div>
-          {relevantProps.length ? <h3>Atrezo</h3> : null}
-          {relevantProps.length ? (
-            <div className="portraits">
-              {relevantProps.map((item) => {
-                const thumb = srcOf(libraryMaster(item).assetId);
-                return <figure key={item.id}>{thumb ? <img src={thumb} alt="" /> : <span className="missing">{item.name}</span>}<figcaption>{item.name}</figcaption></figure>;
-              })}
-            </div>
-          ) : null}
-          <h3>Referencias de este plano</h3>
-          <p className="note">Estas imágenes son las que recibe el modelo.</p>
-          <div className="thumbs">
-            {frameRequest?.references.map((item) => (
-              <figure key={`${item.kind}-${item.id}`}>
-                {srcOf(item.assetId) ? <img src={srcOf(item.assetId)} alt="" /> : <span className="missing">{item.label}</span>}
-                <figcaption>{item.label} · {item.kind === "character" ? "Personaje" : item.kind === "location" ? "Decorado" : item.kind === "style" ? "Estilo" : item.kind === "composition" ? "Composición" : item.kind === "prop" ? "Objeto" : "Continuidad"}</figcaption>
-              </figure>
-            ))}
-          </div>
-          {frameRequest?.omitted.length ? <p className="note">No se envían: {frameRequest.omitted.join(", ")}.</p> : null}
-          {scheme ? <figure><img src={scheme} alt="Esquema original" style={{ width: "100%", maxHeight: 140, objectFit: "contain", background: "#111" }} /><figcaption className="note">Esquema original · página {scene.compositionPanel?.page} · no es el fotograma ni el estilo</figcaption></figure> : null}
-          <button type="button" className="fold" aria-expanded={advanced} onClick={() => setAdvanced((value) => !value)}>Acción, locución y ajustes</button>
-          {advanced ? (
-            <div>
-              <p>{scene.shot.action || scene.visualSummary}</p>
-              <p className="note">{CINE_SHOT_LABELS[scene.shot.shotType]} · {CINE_CAMERA_MOVEMENT_LABELS[scene.shot.cameraMovementType ?? "none"]}</p>
-              <p className="note">{scene.voiceOver || "Sin locución"}</p>
-              {scene.document?.postNotes ? <p className="note">Posproducción: {scene.document.postNotes}</p> : null}
-              {shotPlan?.doubts.map((doubt) => <p key={doubt} className="note">{doubt}</p>)}
-              <button type="button" className="fold" aria-expanded={prompt} onClick={() => setPrompt((value) => !value)}>Prompt</button>
-              {prompt ? <p className="note">{frame?.prompt || frameRequest?.prompt || "El prompt se prepara al generar."}</p> : null}
-              {frame?.versions?.length ? <div className="thumbs">{frame.versions.map((version) => <figure key={version.id}><button type="button" onClick={() => { if (version.assetId) onReplace?.(scene, role, version.assetId); }}>{srcOf(version.assetId) ? <img src={srcOf(version.assetId)} alt="" /> : <span className="missing">Versión</span>}</button><figcaption>Versión</figcaption></figure>)}</div> : null}
-            </div>
-          ) : null}
-        </aside>
-      ) : null}
-        </div>
+          {list ? (
+            <table className="plan"><tbody>{shown.map((item) => <tr key={item.id}><td>{item.order}</td><td>{item.durationSeconds ?? "—"} s</td><td>{shotTitle(item)}</td><td>{NEED_LABEL[needs.get(item.id) ?? "generate"]}</td></tr>)}</tbody></table>
+          ) : <div className={`board d-${density}`}>{shown.map((item) => card(item))}</div>}
+          <p className="note">{visible.length} planos · {seconds} s</p>
+        </>
       )}
-      {zoom ? (
-        <div className="dialog" role="dialog" aria-label="Fotograma ampliado" onClick={() => setZoom(null)}>
-          <img src={zoom} alt="Fotograma ampliado" />
+      {picker ? (
+        <div className="picker" role="dialog" aria-label={picker.kind === "place" ? "Elegir decorado" : picker.kind === "character" ? "Añadir personaje" : "Añadir atrezo"}>
+          <header>
+            <h2>{picker.kind === "place" ? "Decorado" : picker.kind === "character" ? "Personaje" : "Atrezo"}</h2>
+            <input aria-label="Buscar" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar" />
+            <button type="button" className="ghost" onClick={() => setPicker(null)}>Cerrar</button>
+          </header>
+          <div className="picker-grid">
+            {(picker.kind === "place" ? rankLocations(scene ?? visible[0]!, backgrounds).map((item) => backgrounds.find((place) => place.id === item.id)).filter((item): item is CineBackground => Boolean(item)) : []).filter((item) => {
+              if (!presentName(item.name).toLowerCase().includes(query.toLowerCase())) return false;
+              const interiorShot = scene ? shotReadsInterior(scene) : true;
+              if (interiorShot && !query.trim() && placeLooksExterior(item)) return false;
+              return true;
+            }).map((item) => (
+              <button type="button" key={item.id} className="place" onClick={() => { if (picker.sceneIds.length > 1 && onApplyPlace) onApplyPlace(picker.sceneIds, item.id); else if (scene) onUpdateShot ? onUpdateShot(scene.id, { backgroundId: item.id, placeLocked: true }) : onAssignLocation?.(scene.id, item.id); setPicker(null); }}>
+                {srcOf(libraryMaster(item).assetId) ? <img src={srcOf(libraryMaster(item).assetId)} alt="" /> : <span>{presentName(item.name)}</span>}
+                <strong>{presentName(item.name)}</strong>
+                <em>{item.type === "exterior" || item.type === "natural" ? "Exterior" : "Interior"}</em>
+              </button>
+            ))}
+            {picker.kind === "character" ? characters.filter((item) => !scene?.characters.includes(item.id) && presentName(item.name).toLowerCase().includes(query.toLowerCase())).map((item) => (
+              <button type="button" key={item.id} className="place" onClick={() => { if (scene) onUpdateShot?.(scene.id, { characters: [...scene.characters, item.id], castLocked: true }); setPicker(null); }}>
+                {srcOf(libraryMaster(item).assetId) ? <img src={srcOf(libraryMaster(item).assetId)} alt="" /> : <span>{presentName(item.name)}</span>}
+                <strong>{presentName(item.name)}</strong>
+              </button>
+            )) : null}
+            {picker.kind === "prop" ? props.filter((item) => presentName(item.name).toLowerCase().includes(query.toLowerCase())).map((item) => (
+              <button type="button" key={item.id} className="place" onClick={() => { if (scene) onUpdateShot?.(scene.id, { propIds: [...new Set([...(scene.propIds ?? []), item.id])] }); setPicker(null); }}>
+                {srcOf(libraryMaster(item).assetId) ? <img src={srcOf(libraryMaster(item).assetId)} alt="" /> : <span>{presentName(item.name)}</span>}
+                <strong>{presentName(item.name)}</strong>
+              </button>
+            )) : null}
+          </div>
+          {picker.kind === "place" && scene?.backgroundId && onRenameResource ? (
+            <form className="rename" onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); onRenameResource("location", scene.backgroundId!, { name: String(data.get("name") || ""), type: String(data.get("type") || "interior") as CineBackground["type"] }); }}>
+              <input name="name" aria-label="Nombre del decorado" defaultValue={presentName(backgrounds.find((item) => item.id === scene.backgroundId)?.name)} />
+              <select name="type" aria-label="Interior o exterior" defaultValue={backgrounds.find((item) => item.id === scene.backgroundId)?.type || "interior"}><option value="interior">Interior</option><option value="exterior">Exterior</option></select>
+              <button type="submit" className="ghost">Corregir nombre</button>
+            </form>
+          ) : null}
         </div>
       ) : null}
-      {summary ? (
-        <div className="dialog" role="dialog" aria-label="Preparación del storyboard">
-          <article>
-            <h2>Storyboard preparado</h2>
-            <p className="note">{readyCount} planos listos · {decisions.length ? `${decisions.length} decisiones` : "Nada que decidir"}. No se ha generado ninguna imagen.</p>
-            {decisions.map((item) => <p key={item.id} className="note">{item.label}</p>)}
-            {placeDecision ? (
-              <div className="place-grid">
-                {backgrounds.filter((item) => item.type !== "exterior" && item.type !== "natural").slice(0, 8).map((item) => {
-                  const thumb = srcOf(libraryMaster(item).assetId);
-                  return <button type="button" key={item.id} className="place" onClick={() => onApplyPlace?.(placeDecision.sceneIds, item.id)}>{thumb ? <img src={thumb} alt="" /> : <span>{item.name}</span>}<strong>{item.name}</strong><em>{item.type === "interior" ? "Interior" : ""}</em></button>;
-                })}
-              </div>
-            ) : null}
-            <div className="row">
-              <button type="button" className="ghost" onClick={() => setSummary(false)}>Cerrar</button>
-              <button type="button" className="primary" disabled={Boolean(generatingTarget) || decisions.length > 0} onClick={() => { setSummary(false); setBriefing(true); }}>Generar preparados</button>
-            </div>
-          </article>
-        </div>
-      ) : null}
+      {zoom ? <div className="dialog" role="dialog" aria-label="Imagen ampliada" onClick={() => setZoom(null)}><img src={zoom} alt="Imagen ampliada" /></div> : null}
       {briefing ? (
         <div className="dialog" role="dialog" aria-label="Generar storyboard">
           <article>
-            <h2>Generar storyboard</h2>
-            <p className="note">{visible.length} planos · {storyboardCostLabel(plan.frameCount)}</p>
-            <p className="note">{plan.missingReferences.length ? plan.missingReferences[0] : "Las identidades con imagen entran como referencia. No se omiten en silencio."}</p>
-            {plan.doubts[0] ? <p className="note">{plan.doubts[0]}</p> : null}
-            <p className="note">La revisión de rostros y textura no se lanza sola y no aprueba ningún fotograma.</p>
+            <h2>Generar</h2>
+            <p className="note">{visible.length} planos · {seconds} s</p>
+            <p className="note">{storyboardCostLabel(plan.frameCount)}</p>
+            <p className="note">Un fotograma sin aprobar no se usa como continuidad. Cada imagen pide confirmación. Si una falla, no se reintenta.</p>
             <div className="row">
               <button type="button" className="ghost" onClick={() => setBriefing(false)}>Cerrar</button>
               {generatingTarget ? <button type="button" className="ghost" onClick={onPause}>Pausar</button> : null}
-              <button type="button" className="ghost" disabled={!scene} onClick={() => { if (!scene) return; setBriefing(false); run(storyboardJobs(visible, { kind: "frame", sceneId: scene.id, role })); }}>Este fotograma</button>
               <button type="button" className="ghost" disabled={!scene} onClick={() => { if (!scene) return; setBriefing(false); run(storyboardJobs(visible, { kind: "shot", sceneId: scene.id })); }}>Este plano</button>
               <button type="button" className="ghost" disabled={!picked.length} onClick={() => { setBriefing(false); run(storyboardJobs(visible, { kind: "selection", sceneIds: picked })); }}>Selección</button>
               <button type="button" className="primary" onClick={() => { setBriefing(false); run(storyboardJobs(visible, { kind: "pending" })); }}>Pendientes</button>
@@ -428,36 +443,28 @@ export function CinematicVideo({
   return (
     <div>
       <div className="head">
-        <p className="note">Cada toma corresponde a su plano. La aprobación del capítulo está en el menú del capítulo.</p>
+        <p className="note">Cada toma corresponde a su plano.</p>
         <button type="button" className="primary" disabled={Boolean(generatingTarget)} onClick={() => scenes.forEach((item) => { if (!item.video?.videoAssetId) onPrepare(item); })}>Preparar vídeos pendientes</button>
       </div>
       {message ? <p className="note">{message}</p> : null}
       <div className="board d-4">
         {scenes.map((item) => {
-          const role = primary(item);
-          const image = srcOf(getEffectiveCineFrameAsset(item.frames[role]));
-          const hasVideo = Boolean(item.video?.videoAssetId || item.video?.generatedVideoAssetId);
+          const image = srcOf(getEffectiveCineFrameAsset(item.frames[primary(item)]));
           return (
             <button type="button" key={item.id} className={scene?.id === item.id ? "frame on" : "frame"} onClick={() => setSelected(item.id)}>
               {image ? <img src={image} alt="" /> : <span className="missing">Sin vídeo</span>}
-              <span className="meta"><b>{item.order}</b><em>{item.video?.durationSeconds ?? item.durationSeconds ?? "—"} s · {hasVideo ? item.video?.status || "generado" : "Sin vídeo"}</em><strong>{item.title}</strong></span>
+              <span className="meta"><b>{item.order}</b><em>{item.video?.durationSeconds ?? item.durationSeconds ?? "—"} s</em><strong>{shotTitle(item)}</strong></span>
             </button>
           );
         })}
       </div>
       {scene ? (
-        <aside className="inspector" style={{ position: "fixed", top: 50, right: 0, bottom: 0, zIndex: 2 }}>
+        <section>
           <h2>Plano {scene.order}</h2>
-          <div className="thumbs">
-            <figure>{still ? <img src={still} alt="" /> : <span className="missing">Referencia</span>}<figcaption>Fotograma</figcaption></figure>
-            <figure>{videoSrc ? <video src={videoSrc} controls poster={still} /> : <span className="missing">Sin toma</span>}<figcaption>Toma</figcaption></figure>
-          </div>
-          <p className="note">{scene.video?.status || "Sin vídeo"}{scene.video?.approvedVideoAssetId ? " · versión aprobada" : ""}</p>
-          <button type="button" className="primary" disabled={Boolean(generatingTarget) || Boolean(scene.video?.missingFrames?.length)} onClick={() => onGenerate(scene)}>
-            {scene.video?.videoAssetId ? "Regenerar vídeo" : "Generar vídeo"}
-          </button>
-          <button type="button" className="ghost" onClick={() => onPrepare(scene)}>Preparar toma</button>
-        </aside>
+          {still ? <img src={still} alt="" /> : null}
+          {videoSrc ? <video src={videoSrc} controls poster={still} /> : <p className="note">Sin toma</p>}
+          <button type="button" className="primary" disabled={Boolean(generatingTarget)} onClick={() => onGenerate(scene)}>{scene.video?.videoAssetId ? "Regenerar vídeo" : "Generar vídeo"}</button>
+        </section>
       ) : null}
     </div>
   );
