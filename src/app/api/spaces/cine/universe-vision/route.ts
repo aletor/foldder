@@ -103,6 +103,7 @@ export async function POST(request: NextRequest) {
         if (!name) return [];
         return [{ kind: typeof row.kind === "string" ? row.kind : "character", name, locked: row.locked === true }];
       }),
+      known: (Array.isArray(body.known) ? body.known : []).flatMap((entry) => typeof entry === "string" && entry.trim() ? [entry.trim().slice(0, 80)] : []).slice(0, 40),
     };
     const prompt = universeVisionPrompt(visionBody);
     const estimatedCostUsd = universeVisionEstimateUsd(prepared.length);

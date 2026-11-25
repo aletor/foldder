@@ -1223,11 +1223,15 @@ export function getEffectiveSceneVisualDirection(data: CineNodeData, scene?: Cin
 }
 
 export function buildCineVisualDirectionPrompt(visualDirection: CineVisualDirection): string {
+  const approved = visualDirection.globalStylePrompt?.trim() || "";
+  const illustrated = /plastilin|stop[- ]?motion|animaci|ilustrac/i.test(approved);
+  const factoryStyle = illustrated && visualDirection.visualStyle === "naturalistic_realistic";
+  const factoryGrade = illustrated && visualDirection.colorGrading === "film_emulation_kodak_fuji";
   return [
     line("Production type", CINE_MODE_LABELS[visualDirection.mode]),
     line("Aspect ratio", visualDirection.aspectRatio),
-    line("Visual style", `${CINE_VISUAL_STYLE_LABELS[visualDirection.visualStyle]}. ${CINE_VISUAL_STYLE_PROMPTS[visualDirection.visualStyle]}`),
-    line("Color grading", `${CINE_COLOR_GRADING_LABELS[visualDirection.colorGrading]}. ${CINE_COLOR_GRADING_PROMPTS[visualDirection.colorGrading]}`),
+    line("Visual style", factoryStyle ? approved : `${CINE_VISUAL_STYLE_LABELS[visualDirection.visualStyle]}. ${CINE_VISUAL_STYLE_PROMPTS[visualDirection.visualStyle]}`),
+    line("Color grading", factoryGrade ? undefined : `${CINE_COLOR_GRADING_LABELS[visualDirection.colorGrading]}. ${CINE_COLOR_GRADING_PROMPTS[visualDirection.colorGrading]}`),
     line("Lighting", `${CINE_LIGHTING_STYLE_LABELS[visualDirection.lightingStyle]}. ${CINE_LIGHTING_STYLE_PROMPTS[visualDirection.lightingStyle]}`),
     line("Realism level", visualDirection.realismLevel),
     line("Global style note", visualDirection.globalStylePrompt),

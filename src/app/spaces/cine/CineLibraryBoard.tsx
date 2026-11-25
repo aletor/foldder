@@ -5,6 +5,8 @@ import type { CineNodeData } from "../cine-types";
 import {
   CHARACTER_REFERENCE_VIEWS,
   LOCATION_REFERENCE_VIEWS,
+  LOOK_REFERENCE_VIEWS,
+  PROP_REFERENCE_VIEWS,
   LOOK_KIND_LABELS,
   addLibraryVariant,
   addLocationZone,
@@ -12,6 +14,7 @@ import {
   classifyLibraryReference,
   createLibraryEntity,
   deleteLibraryEntity,
+  removeLibraryReference,
   duplicateLibraryEntity,
   importLibraryImages,
   libraryMaster,
@@ -63,16 +66,33 @@ async function readFiles(files: FileList | File[], accept: "image" | "audio"): P
   })));
 }
 
+function proposalItemFor(data: CineNodeData, assetId?: string) {
+  if (!assetId) return undefined;
+  for (const proposal of data.universe?.importProposals ?? []) {
+    const item = proposal.items.find((entry) => entry.assetId === assetId);
+    if (item) return item;
+  }
+  return undefined;
+}
+
+function collectiveSheet(data: CineNodeData, assetId: string): boolean {
+  const item = proposalItemFor(data, assetId);
+  if (!item?.provenance) return false;
+  const wide = (item.provenance.w ?? 0) >= (item.provenance.h ?? 1) * 0.85;
+  const names = (data.universe?.importProposals ?? []).flatMap((proposal) => proposal.items.filter((entry) => entry.kind === "character" && entry.provenance?.page === item.provenance?.page && entry.disposition === "new").map((entry) => entry.name));
+  return wide && new Set(names).size > 1;
+}
+
+function contextualProp(data: CineNodeData, assetId?: string): boolean {
+  const item = proposalItemFor(data, assetId);
+  return Boolean(item && item.kind === "prop" && (item.provenance?.w ?? 0) > (item.provenance?.h ?? 1));
+}
+
 function Still({ src, label }: { src?: string; label: string }) {
   const image = displayable(src);
   return (
-    <div className="flex aspect-[3/4] items-center justify-center overflow-hidden bg-white/[0.05]">
-      {image ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={image} alt="" className="h-full w-full object-cover" draggable={false} />
-      ) : (
-        <span className="text-[12px] font-black uppercase tracking-[0.14em] text-white/30">{label.slice(0, 2)}</span>
-      )}
+    <div className="still">
+      {image ? <img src={image} alt={label} draggable={false} /> : <span className="bare-face">{label}</span>}
     </div>
   );
 }
@@ -95,6 +115,9 @@ export function CineLibraryBoard({
   const kind = SECTION_KIND[section];
   const visualKind = kind === "voice" ? null : kind;
   const [query, setQuery] = useState("");
+  const [addOpen, setAddOpen] = useState(false);
+  const [density, setDensity] = useState<"normal" | "compact">("normal");
+  const [galleryZoom, setGalleryZoom] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(focusId ?? null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ title: string; accept: string; run: () => void } | null>(null);
@@ -104,6 +127,18 @@ export function CineLibraryBoard({
   useEffect(() => {
     setOpenId(focusId ?? null);
   }, [focusId, section]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const target = event.target;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
+      if (galleryZoom) { setGalleryZoom(null); return; }
+      setOpenId(null);
+      setAddOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [galleryZoom]);
 
   const items = useMemo(() => {
     const universe = data.universe;
@@ -152,11 +187,18 @@ export function CineLibraryBoard({
     >
       <div className="head">
         <h1>{section === "characters" ? "Personajes" : section === "locations" ? "Localizaciones" : section === "props" ? "Atrezo" : section === "voices" ? "Voces" : "Referencias"}</h1>
-        <div className="row">
-          <input aria-label="Buscar" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar" style={{ background: "transparent", border: 0, borderBottom: "1px solid #252525", width: 160 }} />
-          {onImportUniverse ? <button type="button" className="ghost" onClick={onImportUniverse}>Importar referencias</button> : null}
-          {visualKind ? <button type="button" className="primary" onClick={() => { importTarget.current = null; fileRef.current?.click(); }}>Importar imágenes</button> : <button type="button" className="primary" onClick={create}>Añadir voz</button>}
-          <button type="button" className="ghost" onClick={create}>{section === "characters" ? "Añadir personaje" : section === "locations" ? "Añadir localización" : section === "props" ? "Añadir objeto" : section === "voices" ? "Añadir voz" : "Añadir referencia"}</button>
+        <div className="row" style={{ position: "relative" }}>
+          <input aria-label="Buscar" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar" style={{ background: "transparent", border: 0, borderBottom: "1px solid #252525", width: 140 }} />
+          {visualKind ? <button type="button" className="ghost" onClick={() => setDensity((value) => value === "compact" ? "normal" : "compact")}>{density === "compact" ? "Densidad normal" : "Densidad compacta"}</button> : null}
+          <button type="button" className="primary" aria-expanded={addOpen} onClick={() => setAddOpen((value) => !value)}>{section === "characters" ? "Añadir personaje" : section === "locations" ? "Añadir localización" : section === "props" ? "Añadir objeto" : section === "voices" ? "Añadir voz" : "Añadir referencia"}</button>
+          {addOpen ? (
+            <div className="menu" role="menu">
+              {visualKind ? <button type="button" onClick={() => { setAddOpen(false); importTarget.current = null; fileRef.current?.click(); }}>Importar imágenes</button> : null}
+              {onImportUniverse ? <button type="button" onClick={() => { setAddOpen(false); onImportUniverse(); }}>Importar desde documento</button> : null}
+              {onGenerate && visualKind ? <button type="button" onClick={() => { setAddOpen(false); const created = createLibraryEntity(data, visualKind); onChange(created.data); onGenerate({ kind: visualKind, id: created.id, intent: "version" }); }}>Crear con IA</button> : null}
+              <button type="button" onClick={() => { setAddOpen(false); create(); }}>Crear manualmente</button>
+            </div>
+          ) : null}
         </div>
       </div>
       <input ref={fileRef} type="file" accept={kind === "voice" ? "audio/*" : "image/*"} multiple className="is-hidden" aria-label="Importar archivos" onChange={(event) => { onFiles(event.target.files, importTarget.current); event.target.value = ""; }} />
@@ -164,7 +206,7 @@ export function CineLibraryBoard({
       {section === "locations" && (data.universe?.importProposals ?? []).some((proposal) => proposal.analysis === "intelligent" && proposal.items.some((item) => item.kind === "location" && /^Interior\b/.test(item.name) && !item.setting)) ? (
         <p className="note">Algunas localizaciones no entraron en la llamada de visión: el máximo es 16 y antes se reservaban huecos para el storyboard. «Interior» es el nombre de la lectura básica. Cámbialo aquí y marca exterior si es una fachada.</p>
       ) : null}
-      <div className={(selected ? "with-inspector " : "") + ""} style={{ display: "flex", gap: 16, alignItems: "flex-start", minWidth: 0 }}>
+      <div data-density={density} className={selected ? "with-inspector" : undefined} style={{ display: "flex", gap: 16, alignItems: "flex-start", minWidth: 0 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           {items.length ? (
             section === "voices" ? (
@@ -189,15 +231,16 @@ export function CineLibraryBoard({
                   const refs = "references" in item ? (item.references?.length ?? 0) : 0;
                   if (section === "props") {
                     return (
-                      <button type="button" key={item.id} data-cine-library-card={item.id} className={openId === item.id ? "prop on" : "prop"} onClick={() => setOpenId(item.id)}>
-                        {image ? <img src={image} alt="" style={{ width: "100%", aspectRatio: "1", objectFit: "cover" }} /> : <span>Sin imagen</span>}
+                      <button type="button" key={item.id} data-cine-library-card={item.id} className={openId === item.id ? "prop on" : "prop"} onClick={() => setOpenId(item.id)} onDoubleClick={() => { if (image) setGalleryZoom(image); }}>
+                        {image ? <img src={image} alt="" style={{ width: "100%", height: "auto", maxHeight: 160, objectFit: "contain", background: "#111" }} /> : <span>Sin imagen</span>}
+                        {contextualProp(data, master.assetId) ? <em>Referencia contextual</em> : null}
                         <strong>{item.name}</strong>
                         <em>{status}</em>
                       </button>
                     );
                   }
                   return (
-                    <button type="button" key={item.id} data-cine-library-card={item.id} className={openId === item.id ? (section === "characters" ? "portrait on" : "tile on") : (section === "characters" ? "portrait" : "tile")} onClick={() => setOpenId(item.id)}>
+                      <button type="button" key={item.id} data-cine-library-card={item.id} className={openId === item.id ? (section === "characters" ? "portrait on" : "tile on") : (section === "characters" ? "portrait" : "tile")} onClick={() => setOpenId(item.id)} onDoubleClick={() => { if (image) setGalleryZoom(image); }}>
                       {image ? <img src={image} alt="" /> : <span className="bare-face">Sin imagen</span>}
                       <span><strong>{item.name}</strong><em>{status}{refs ? ` · ${refs} referencias` : ""}</em></span>
                     </button>
@@ -235,6 +278,12 @@ export function CineLibraryBoard({
         ) : null}
       </div>
 
+      {galleryZoom ? (
+        <div className="dialog" role="dialog" aria-label="Imagen ampliada" onClick={() => setGalleryZoom(null)}>
+          <img src={galleryZoom} alt="" />
+          <button type="button" className="ghost" onClick={() => setGalleryZoom(null)}>Cerrar</button>
+        </div>
+      ) : null}
       {notice ? <p className="mt-4 text-[11px] text-amber-200/80">{notice}</p> : null}
       {confirm ? (
         <div className="fixed inset-0 z-[100110] flex items-center justify-center bg-black/70 px-6" role="alertdialog">
@@ -308,8 +357,12 @@ function LibrarySheet({
 }) {
   const master = libraryMaster(card);
   const locked = Boolean(card.isLocked || card.libraryStatus === "locked");
-  const views = kind === "location" ? LOCATION_REFERENCE_VIEWS : CHARACTER_REFERENCE_VIEWS;
+  const views = kind === "location" ? LOCATION_REFERENCE_VIEWS : kind === "prop" ? PROP_REFERENCE_VIEWS : kind === "look" ? LOOK_REFERENCE_VIEWS : CHARACTER_REFERENCE_VIEWS;
+  const sheetWarning = master.assetId ? collectiveSheet(data, master.assetId) : false;
+  const contextual = master.assetId ? contextualProp(data, master.assetId) : false;
   const [showSheet, setShowSheet] = useState(false);
+  const [more, setMore] = useState(false);
+  const [zoom, setZoom] = useState<string | null>(null);
   const extras = (card.references ?? []).filter((reference) => reference.role !== "master");
   const patch = (values: Record<string, unknown>) => onChange(updateLibraryEntity(data, kind, card.id, values));
   const fail = (reason: string, dependents?: string[]) => {
@@ -324,6 +377,8 @@ function LibrarySheet({
       <div className="sheet-side">
         <div>
           <Still src={master.assetId} label={card.name} />
+          {sheetWarning ? <p className="note">Esta imagen junta varias figuras. Usarla como imagen principal puede mezclar identidades. Elige un retrato suelto si lo tienes en las referencias.</p> : null}
+          {contextual ? <p className="note">Referencia contextual: se ve el espacio, no un recorte del objeto. La imagen original se conserva.</p> : null}
           <div className="mt-2 text-[10px] font-black uppercase tracking-[0.1em] text-white/40">{STATUS_LABEL[card.libraryStatus || "draft"]}</div>
         </div>
         <div className="min-w-0">
@@ -334,7 +389,9 @@ function LibrarySheet({
             onBlur={(event) => patch({ name: event.target.value.trim() || card.name })}
             className="text-lg font-semibold"
           />
-          {card.description ? <p className="note">{card.description}</p> : null}
+          <label className="note">Descripción
+            <textarea aria-label="Descripción" defaultValue={card.description || ""} key={`${card.id}-lead`} onBlur={(event) => patch({ description: event.target.value })} style={{ display: "block", width: "100%", minHeight: 64, marginTop: 4, background: "transparent", border: "1px solid #252525", padding: 6 }} />
+          </label>
           {kind === "location" ? (
             <label className="note">Interior o exterior
               <select aria-label="Tipo de espacio" className="plain" value={card.type || "interior"} onChange={(event) => patch({ type: event.target.value })}>
@@ -348,36 +405,40 @@ function LibrarySheet({
               </select>
             </label>
           ) : null}
-          <div className="mt-4 flex flex-wrap gap-4 text-[10px] font-black uppercase tracking-[0.1em] text-white/60">
-            <button type="button" onClick={() => onChange(approveLibraryEntity(data, kind, card.id))}>Aprobar</button>
-            <button type="button" onClick={() => onChange(lockLibraryEntity(data, kind, card.id, !locked))}>{locked ? "Desbloquear" : "Proteger"}</button>
-            <button type="button" onClick={onImport}>Importar</button>
-            <button type="button" onClick={() => onChange(duplicateLibraryEntity(data, kind, card.id))}>Duplicar</button>
-            {onGenerate && !locked ? (
-              <button type="button" onClick={() => onGenerate({ kind, id: card.id, intent: "version" })}>Generar</button>
-            ) : null}
-            {onGenerate && master.assetId ? (
-              <button type="button" onClick={() => onGenerate({ kind, id: card.id, intent: "complement", classification: kind === "location" ? "side" : "profile" })}>Generar vista</button>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => onConfirm({
-                title: "Eliminar esta ficha.",
-                accept: "Eliminar",
-                run: () => {
-                  const result = deleteLibraryEntity(data, kind, card.id);
-                  if (!result.ok) fail(result.reason, result.dependents);
-                  else {
-                    onNotice(null);
-                    onChange(result.data);
-                    onBack();
-                  }
-                },
-              })}
-            >
-              Eliminar
-            </button>
+          <div className="actions">
+            {master.assetId ? <button type="button" className="ghost" title="Ampliar" onClick={() => setZoom(master.assetId || null)}>Ver</button> : null}
+            {onGenerate && master.assetId ? <button type="button" className="ghost" title="Editar con IA. Es una generación de pago y conserva la imagen anterior como versión." onClick={() => onGenerate({ kind, id: card.id, intent: "version" })}>Editar</button> : null}
+            <button type="button" className="ghost" title="Sustituir imagen" onClick={onImport}>Cambiar</button>
+            {master.assetId ? <a className="ghost" title="Descargar" href={master.assetId} download>Bajar</a> : null}
+            <button type="button" className="ghost" title="Más acciones" aria-expanded={more} onClick={() => setMore((value) => !value)}>Más</button>
           </div>
+          {more ? (
+            <div className="menu" role="menu" style={{ position: "relative", top: 0, marginTop: 8 }}>
+              <button type="button" onClick={() => onChange(approveLibraryEntity(data, kind, card.id))}>Aprobar</button>
+              <button type="button" onClick={() => onChange(lockLibraryEntity(data, kind, card.id, !locked))}>{locked ? "Desbloquear" : "Proteger"}</button>
+              <button type="button" onClick={() => onChange(duplicateLibraryEntity(data, kind, card.id))}>Duplicar</button>
+              {onGenerate && master.assetId ? <button type="button" onClick={() => onGenerate({ kind, id: card.id, intent: "complement", classification: kind === "location" ? "side" : "profile" })}>Añadir una vista con IA</button> : null}
+              <button
+                type="button"
+                className="danger"
+                onClick={() => onConfirm({
+                  title: "Eliminar este recurso. Si un capítulo lo usa, no se borra.",
+                  accept: "Eliminar",
+                  run: () => {
+                    const result = deleteLibraryEntity(data, kind, card.id);
+                    if (!result.ok) fail(result.reason, result.dependents);
+                    else {
+                      onNotice(null);
+                      onChange(result.data);
+                      onBack();
+                    }
+                  },
+                })}
+              >
+                Eliminar
+              </button>
+            </div>
+          ) : null}
           {extras.length ? (
             <div className="mt-6 flex gap-3 overflow-x-auto">
               {extras.map((reference) => (
@@ -412,8 +473,14 @@ function LibrarySheet({
                     value={reference.classification || "other"}
                     onChange={(event) => onChange(classifyLibraryReference(data, kind, card.id, reference.id, event.target.value))}
                   >
+                    {views.some(([value]) => value === (reference.classification || "other")) ? null : <option value={reference.classification}>{reference.classification}</option>}
                     {views.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </select>
+                  <button type="button" className="ghost" onClick={() => {
+                    const result = removeLibraryReference(data, kind, card.id, reference.id);
+                    if (!result.ok) fail(result.reason, result.dependents);
+                    else onChange(result.data);
+                  }}>Quitar</button>
                 </figure>
               ))}
             </div>
@@ -537,6 +604,16 @@ function LibrarySheet({
           </div>
         </div>
       </div>
+      {zoom ? (
+        <div className="dialog" role="dialog" aria-label="Imagen ampliada" onClick={() => setZoom(null)}>
+          <article style={{ width: "min(920px, 100%)", background: "#080808" }}>
+            <img src={zoom} alt="" style={{ width: "100%", maxHeight: "72vh", objectFit: "contain" }} />
+            <div className="row">
+              <button type="button" className="ghost" onClick={() => setZoom(null)}>Cerrar</button>
+            </div>
+          </article>
+        </div>
+      ) : null}
     </div>
   );
 }

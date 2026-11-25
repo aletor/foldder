@@ -14,6 +14,7 @@ import {
   type CineVisualStyle,
 } from "../cine-types";
 import { importDirectionReferences, libraryMaster, updateUniverseVisualDirection } from "../cine-library";
+import { acceptUniverseDirection } from "../cine-universe-import";
 
 const ASPECTS: CineAspectRatio[] = ["16:9", "9:16", "1:1", "4:5", "2.39:1"];
 
@@ -50,12 +51,60 @@ export function CineUniverseDirection({
           placeholder="Materiales, técnica, luz y color. Si está vacía, no viene del documento."
           defaultValue={direction.globalStylePrompt || ""}
           key={direction.globalStylePrompt || "empty-direction"}
-          onBlur={(event) => set({ globalStylePrompt: event.target.value })}
+          onBlur={(event) => {
+            const text = event.target.value;
+            const illustrated = /plastilin|stop[- ]?motion|animaci|ilustrac/i.test(text);
+            set({
+              globalStylePrompt: text,
+              ...(illustrated && direction.visualStyle === "naturalistic_realistic" ? { visualStyle: "animation_cartoon" as CineVisualStyle } : {}),
+              ...(illustrated && direction.colorGrading === "film_emulation_kodak_fuji" ? { colorGrading: "low_contrast_fade_matte" as CineColorGrading } : {}),
+            });
+          }}
           className="lead"
           style={{ width: "100%", minHeight: 72, background: "#111", border: "1px solid #252525", padding: 8, resize: "vertical" }}
         />
       </label>
-      {!direction.globalStylePrompt ? <p className="note">No hay una descripción del documento. Los valores iniciales son Naturalista / Realista y Film Emulation. No los ha propuesto el análisis.</p> : null}
+      {direction.globalStylePrompt ? <p className="kicker">Dirección aceptada</p> : <p className="kicker">Valores iniciales</p>}
+      {!direction.globalStylePrompt ? <p className="note">Naturalista / Realista y Film Emulation son el punto de partida. No proceden del análisis.</p> : null}
+      {(data.universe?.importProposals ?? []).filter((proposal) => proposal.directionPrompt && !proposal.directionAccepted).map((proposal) => (
+        <div key={proposal.id}>
+          <p className="kicker">Propuesta de IA</p>
+          <p>{proposal.directionPrompt}</p>
+          {direction.globalStylePrompt ? <p className="note">Hay una dirección aceptada. Esta propuesta no la sustituye.</p> : (
+            <button type="button" className="primary" onClick={() => {
+              const text = proposal.directionPrompt || "";
+              const illustrated = /plastilin|stop[- ]?motion|animaci|ilustrac/i.test(text);
+              onChange(updateUniverseVisualDirection(acceptUniverseDirection(data, proposal.id, true), {
+                globalStylePrompt: text,
+                ...(illustrated && direction.visualStyle === "naturalistic_realistic" ? { visualStyle: "animation_cartoon" as CineVisualStyle } : {}),
+                ...(illustrated && direction.colorGrading === "film_emulation_kodak_fuji" ? { colorGrading: "low_contrast_fade_matte" as CineColorGrading } : {}),
+              }));
+            }}>Usar esta dirección</button>
+          )}
+        </div>
+      ))}
+      <div className="controls">
+        <label>Estética
+          <select aria-label="Estilo" value={direction.visualStyle} onChange={(event) => set({ visualStyle: event.target.value as CineVisualStyle })}>
+            {(Object.keys(CINE_VISUAL_STYLE_LABELS) as CineVisualStyle[]).map((style) => <option key={style} value={style}>{CINE_VISUAL_STYLE_LABELS[style]}</option>)}
+          </select>
+        </label>
+        <label>Formato
+          <select aria-label="Formato" value={direction.aspectRatio} onChange={(event) => set({ aspectRatio: event.target.value as CineAspectRatio })}>
+            {ASPECTS.map((aspect) => <option key={aspect}>{aspect}</option>)}
+          </select>
+        </label>
+        <label>Iluminación
+          <select aria-label="Luz" value={direction.lightingStyle} onChange={(event) => set({ lightingStyle: event.target.value as CineLightingStyle })}>
+            {(Object.keys(CINE_LIGHTING_STYLE_LABELS) as CineLightingStyle[]).map((lighting) => <option key={lighting} value={lighting}>{CINE_LIGHTING_STYLE_LABELS[lighting]}</option>)}
+          </select>
+        </label>
+        <label>Color
+          <select aria-label="Color" value={direction.colorGrading} onChange={(event) => set({ colorGrading: event.target.value as CineColorGrading })}>
+            {(Object.keys(CINE_COLOR_GRADING_LABELS) as CineColorGrading[]).map((grading) => <option key={grading} value={grading}>{CINE_COLOR_GRADING_LABELS[grading]}</option>)}
+          </select>
+        </label>
+      </div>
       <div className="mood">
         {(data.universe?.lookRefs ?? []).slice(0, 6).map((look) => {
           const image = libraryMaster(look).assetId;
@@ -68,36 +117,19 @@ export function CineUniverseDirection({
           );
         })}
       </div>
-      <div className="controls">
-        <label>Formato
-          <select aria-label="Formato" value={direction.aspectRatio} onChange={(event) => set({ aspectRatio: event.target.value as CineAspectRatio })}>
-            {ASPECTS.map((aspect) => <option key={aspect}>{aspect}</option>)}
-          </select>
-        </label>
-        <label>Estilo
-          <select aria-label="Estilo" value={direction.visualStyle} onChange={(event) => set({ visualStyle: event.target.value as CineVisualStyle })}>
-            {(Object.keys(CINE_VISUAL_STYLE_LABELS) as CineVisualStyle[]).map((style) => <option key={style} value={style}>{CINE_VISUAL_STYLE_LABELS[style]}</option>)}
-          </select>
-        </label>
-        <label>Color
-          <select aria-label="Color" value={direction.colorGrading} onChange={(event) => set({ colorGrading: event.target.value as CineColorGrading })}>
-            {(Object.keys(CINE_COLOR_GRADING_LABELS) as CineColorGrading[]).map((grading) => <option key={grading} value={grading}>{CINE_COLOR_GRADING_LABELS[grading]}</option>)}
-          </select>
-        </label>
-        <label>Luz
-          <select aria-label="Luz" value={direction.lightingStyle} onChange={(event) => set({ lightingStyle: event.target.value as CineLightingStyle })}>
-            {(Object.keys(CINE_LIGHTING_STYLE_LABELS) as CineLightingStyle[]).map((lighting) => <option key={lighting} value={lighting}>{CINE_LIGHTING_STYLE_LABELS[lighting]}</option>)}
-          </select>
-        </label>
-        <label>Cámara
-          <input aria-label="Cámara" defaultValue={direction.cameraStyle || ""} onBlur={(event) => set({ cameraStyle: event.target.value })} style={{ height: 32, background: "#111", border: "1px solid #252525", padding: "0 8px" }} />
-        </label>
-        <label>Modo
-          <select aria-label="Modo" value={direction.mode} onChange={(event) => set({ mode: event.target.value as CineMode })}>
-            {(Object.keys(CINE_MODE_LABELS) as CineMode[]).map((mode) => <option key={mode} value={mode}>{CINE_MODE_LABELS[mode]}</option>)}
-          </select>
-        </label>
-      </div>
+      <details>
+        <summary className="note">Configuración avanzada</summary>
+        <div className="controls">
+          <label>Cámara
+            <input aria-label="Cámara" defaultValue={direction.cameraStyle || ""} onBlur={(event) => set({ cameraStyle: event.target.value })} style={{ height: 32, background: "#111", border: "1px solid #252525", padding: "0 8px" }} />
+          </label>
+          <label>Modo
+            <select aria-label="Modo" value={direction.mode} onChange={(event) => set({ mode: event.target.value as CineMode })}>
+              {(Object.keys(CINE_MODE_LABELS) as CineMode[]).map((mode) => <option key={mode} value={mode}>{CINE_MODE_LABELS[mode]}</option>)}
+            </select>
+          </label>
+        </div>
+      </details>
       <input ref={fileRef} type="file" accept="image/*" multiple className="is-hidden" aria-label="Referencias de dirección" onChange={(event) => {
         const files = event.target.files;
         if (!files?.length) return;

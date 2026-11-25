@@ -7,11 +7,14 @@ import { createEmptyCineNodeData, normalizeCineData, type CineNodeData } from ".
 import {
   applyUniverseVision,
   extractUniverseVisionJson,
+  itemWasAnalyzed,
+  planUniverseVisionBatches,
   sanitizeUniverseVision,
   selectUniverseVisionImages,
   universeVisionCostLabel,
   universeVisionEstimateUsd,
   universeVisionPrompt,
+  universeVisionScope,
 } from "./cine-universe-vision";
 
 function series(): CineNodeData {
@@ -96,6 +99,10 @@ describe("universe vision", () => {
   it("prices one Gemini vision call and does not describe it as image generation", () => {
     expect(universeVisionEstimateUsd(8)).toBeGreaterThan(0);
     expect(universeVisionCostLabel(8)).toContain("USD");
+    expect(universeVisionCostLabel(20)).toContain("2 llamadas");
+    expect(universeVisionScope(80).waiting).toBe(16);
+    const planned = planUniverseVisionBatches(Array.from({ length: 20 }, (_, index) => image({ page: 1, index: index + 1 })));
+    expect(planned.batches.map((batch) => batch.length)).toEqual([16, 4]);
     expect(universeVisionCostLabel(8)).toContain("no se reintenta");
     expect(universeVisionCostLabel(8)).toContain("No se generan imágenes");
     const many = Array.from({ length: 20 }, (_, index) => image({ page: (index % 3) + 1, index: index + 1 }));
@@ -240,5 +247,28 @@ describe("universe vision", () => {
       universe: data.universe ? { ...data.universe, importProposals: data.universe.importProposals?.map((item) => ({ ...item, directionAccepted: true })) } : data.universe,
     }, "import_dip");
     expect(data.universe?.visualDirection?.globalStylePrompt).toBe("Dirección ya aprobada.");
+  });
+
+  it("does not reassign a view that already has a reading", () => {
+    let data = applyUniverseVision(dipProposal(), "import_dip", dipReading);
+    const laraImage = data.universe?.importProposals?.[0]?.items.find((item) => item.name === "Lara" && item.analyzed)?.provenance?.image;
+    expect(itemWasAnalyzed(data.universe!.importProposals![0]!.items.find((item) => item.name === "Lara")!)).toBe(true);
+    data = applyUniverseVision(data, "import_dip", {
+      characters: [{ name: "Otra", views: [{ image: laraImage, view: "front", confidence: "high" }] }],
+      locations: [],
+      props: [],
+    });
+    expect(data.universe?.importProposals?.[0]?.items.find((item) => item.provenance?.image === laraImage)?.name).toBe("Lara");
+  });
+
+  it("names an unlabeled place as pending instead of interior", () => {
+    const data = proposeUniverseImport(series(), {
+      sourceName: "lugares.pdf",
+      sourceKind: "pdf",
+      pages: [{ page: 1, labels: [{ text: "Localizaciones", x: 1, y: 1 }] }],
+      images: [image({ page: 1, index: 1, x: 400, y: 400 })],
+    });
+    expect(data.universe?.importProposals?.[0]?.items[0]?.name).toContain("pendiente de identificar");
+    expect(data.universe?.importProposals?.[0]?.items[0]?.setting).toBeUndefined();
   });
 });

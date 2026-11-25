@@ -27,11 +27,34 @@ import { CineUniverseDirection } from "./CineUniverseDirection";
 import { CineUniverseImportReview } from "./CineUniverseImportReview";
 import { readUniverseFiles } from "./cine-universe-files";
 import { proposeUniverseImport, type UniverseExtractImage } from "../cine-universe-import";
-import { applyUniverseVision, universeVisionBody, universeVisionCandidates, UNIVERSE_VISION_ROUTE } from "../cine-universe-vision";
+import { applyUniverseVision, itemWasAnalyzed, planUniverseVisionBatches, universeVisionBody, universeVisionCandidates, universeVisionScope, UNIVERSE_VISION_ROUTE } from "../cine-universe-vision";
 
 type Screen = "home" | "direction" | "characters" | "locations" | "props" | "voices" | "references" | "chapter" | "import";
 type ChapterSurface = "script" | "storyboard" | "video";
 type UniverseSection = "characters" | "locations" | "props" | "voices" | "references";
+
+async function assetToDataUrl(assetId: string): Promise<string | null> {
+  if (assetId.startsWith("data:image")) return assetId;
+  if (!/^(https?:|\/)/.test(assetId)) return null;
+  try {
+    const response = await fetch(assetId);
+    if (!response.ok) return null;
+    const blob = await response.blob();
+    if (!blob.type.startsWith("image/")) return null;
+    return await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
+
+function plural(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
 
 function srcOf(assetId?: string) {
   if (!assetId) return undefined;
@@ -76,6 +99,9 @@ export function CineSeriesStudio({
   const chapters = data.chapters ?? [];
   const active = readActiveCineChapter(data);
   const pendingImport = data.universe?.importProposals?.some((item) => item.status === "pending_review") ?? false;
+  const latestProposal = [...(data.universe?.importProposals ?? [])].reverse().find((proposal) => proposal.status !== "discarded");
+  const pendingItems = latestProposal?.items.filter((item) => item.assetId && item.disposition !== "discard" && !itemWasAnalyzed(item)) ?? [];
+  const pendingScope = universeVisionScope(pendingItems.length);
   const [screen, setScreen] = useState<Screen>(libraryFocus ? (libraryFocus.section === "direction" ? "direction" : libraryFocus.section) : pendingImport ? "import" : "home");
   const [chapterSurface, setChapterSurface] = useState<ChapterSurface>("storyboard");
   const [navOpen, setNavOpen] = useState(true);
@@ -87,6 +113,8 @@ export function CineSeriesStudio({
   const [importError, setImportError] = useState("");
   const [readingImport, setReadingImport] = useState(false);
   const [analyzingVision, setAnalyzingVision] = useState(false);
+  const [visionStatus, setVisionStatus] = useState("");
+  const [completeOpen, setCompleteOpen] = useState(false);
   const universeFileRef = useRef<HTMLInputElement>(null);
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -138,6 +166,36 @@ export function CineSeriesStudio({
       if (universeFileRef.current) universeFileRef.current.value = "";
     }
   };
+  const knownNames = (current: CineNodeData, proposalId: string) => {
+    const proposal = current.universe?.importProposals?.find((item) => item.id === proposalId);
+    return [
+      ...(proposal?.items.filter(itemWasAnalyzed).map((item) => item.name) ?? []),
+      ...(current.universe?.characters ?? []).map((card) => card.name),
+      ...(current.universe?.locations ?? []).map((card) => card.name),
+      ...(current.universe?.props ?? []).map((card) => card.name),
+    ];
+  };
+  const runVisionBatches = async (proposalId: string, images: UniverseExtractImage[], pages: Array<{ page: number; text: string }>) => {
+    const { batches, waiting } = planUniverseVisionBatches(images);
+    if (!batches.length) throw new Error("No hay imágenes preparadas para analizar.");
+    let current = dataRef.current;
+    for (let index = 0; index < batches.length; index += 1) {
+      setVisionStatus(`Lote ${index + 1} de ${batches.length}. Si se detiene, no se repite.`);
+      const response = await fetch(UNIVERSE_VISION_ROUTE, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(universeVisionBody(current, batches[index] ?? [], pages, knownNames(current, proposalId))),
+      });
+      const payload = await response.json().catch(() => ({})) as { error?: string; reading?: unknown };
+      if (!response.ok || !payload.reading) {
+        const done = index > 0 ? ` Los ${index} lotes anteriores se conservan.` : "";
+        throw new Error(`${payload.error || "El análisis se ha detenido."}${done} No se reintenta.`);
+      }
+      current = applyUniverseVision(current, proposalId, payload.reading);
+      onChange(current);
+    }
+    setVisionStatus(waiting.length ? `${waiting.length} imágenes superan el límite y siguen pendientes de clasificación.` : "Análisis terminado. Revisa el resultado antes de guardarlo.");
+  };
   const analyzeUniverse = async () => {
     if (analyzingVision) return;
     const proposal = dataRef.current.universe?.importProposals?.find((item) => item.status === "pending_review");
@@ -145,49 +203,78 @@ export function CineSeriesStudio({
       flushSync(() => setImportError("No hay una propuesta pendiente para analizar."));
       return;
     }
-    const images: UniverseExtractImage[] = universeVisionCandidates(proposal.items);
+    const images: UniverseExtractImage[] = universeVisionCandidates(proposal.items.filter((item) => !itemWasAnalyzed(item)));
     if (!images.length) {
-      flushSync(() => setImportError("No hay imágenes embebidas (data URL) en la propuesta para analizar."));
+      flushSync(() => setImportError("No quedan imágenes nuevas. Las ya leídas no se vuelven a enviar."));
       return;
     }
-    const proposalId = proposal.id;
     flushSync(() => {
       setAnalyzingVision(true);
       setImportError("");
+      setVisionStatus("Preparando los lotes.");
     });
-    // Ceder un frame para pintar "Analizando…" antes de serializar el body (puede ser muy pesado).
     await new Promise<void>((resolve) => {
-      if (typeof requestAnimationFrame === "function") {
-        requestAnimationFrame(() => resolve());
-      } else {
-        setTimeout(resolve, 0);
-      }
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => resolve());
+      else setTimeout(resolve, 0);
     });
-    let requestBody: ReturnType<typeof universeVisionBody>;
     try {
-      requestBody = universeVisionBody(dataRef.current, images, proposal.pageNotes ?? []);
-    } catch (error) {
-      flushSync(() => {
-        setAnalyzingVision(false);
-        setImportError(error instanceof Error ? error.message : "No se ha podido preparar el análisis.");
-      });
-      return;
-    }
-    try {
-      const response = await fetch(UNIVERSE_VISION_ROUTE, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(requestBody),
-      });
-      const payload = await response.json().catch(() => ({})) as { error?: string; reading?: unknown };
-      if (!response.ok) throw new Error(payload.error || "El análisis se ha detenido. No se reintenta.");
-      if (!payload.reading) throw new Error("La respuesta visual llegó vacía. No se reintenta.");
-      onChange(applyUniverseVision(dataRef.current, proposalId, payload.reading));
+      await runVisionBatches(proposal.id, images, proposal.pageNotes ?? []);
       flushSync(() => setImportError(""));
     } catch (error) {
       flushSync(() => {
         setImportError(error instanceof Error ? error.message : "El análisis se ha detenido. No se reintenta.");
       });
+    } finally {
+      flushSync(() => setAnalyzingVision(false));
+    }
+  };
+  const completeUniverse = async () => {
+    if (analyzingVision) return;
+    const proposal = [...(dataRef.current.universe?.importProposals ?? [])].reverse().find((item) => item.items.some((entry) => entry.assetId && !itemWasAnalyzed(entry)));
+    if (!proposal) {
+      setImportError("No hay recursos pendientes de clasificación.");
+      return;
+    }
+    const pending = proposal.items.filter((item) => item.assetId && item.disposition !== "discard" && !itemWasAnalyzed(item));
+    flushSync(() => {
+      setCompleteOpen(false);
+      setAnalyzingVision(true);
+      setImportError("");
+      setVisionStatus("Preparando las imágenes pendientes.");
+    });
+    const images: UniverseExtractImage[] = [];
+    const missed: string[] = [];
+    for (const item of pending) {
+      const dataUrl = await assetToDataUrl(item.assetId || "");
+      if (!dataUrl || item.provenance?.image == null) {
+        missed.push(item.name);
+        continue;
+      }
+      images.push({
+        page: item.provenance.page ?? item.page ?? 1,
+        index: item.provenance.image,
+        x: item.provenance.x ?? 0,
+        y: item.provenance.y ?? 0,
+        w: item.provenance.w ?? 1,
+        h: item.provenance.h ?? 1,
+        width: 1,
+        height: 1,
+        assetId: dataUrl,
+        deferred: item.kind === "storyboard",
+      });
+    }
+    if (!images.length) {
+      flushSync(() => {
+        setAnalyzingVision(false);
+        setImportError(missed.length ? `No he podido preparar ${missed.length} imágenes. No se ha hecho ninguna llamada.` : "No hay imágenes pendientes.");
+      });
+      return;
+    }
+    try {
+      await runVisionBatches(proposal.id, images, proposal.pageNotes ?? []);
+      if (missed.length) setImportError(`${missed.length} imágenes no se han podido preparar y siguen pendientes. No se han cobrado.`);
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "El análisis se ha detenido. No se reintenta.");
     } finally {
       flushSync(() => setAnalyzingVision(false));
     }
@@ -245,6 +332,7 @@ export function CineSeriesStudio({
                   <p>Importa un documento de dirección o crea el primer capítulo. No hace falta completar todas las fichas antes del guion.</p>
                   <div className="row">
                     <button type="button" className="primary" onClick={openUniverseFile}>Importar referencias</button>
+                    {pendingItems.length && !pendingImport ? <button type="button" className="ghost" disabled={analyzingVision} onClick={() => setCompleteOpen(true)}>Completar análisis del universo</button> : null}
                     <button type="button" className="ghost" onClick={() => setScreen("characters")}>Importar imágenes</button>
                     {pendingImport ? <button type="button" className="ghost" onClick={() => setScreen("import")}>Revisar universo</button> : null}
                     <button type="button" className="ghost" onClick={() => { onChange(createCineChapter(data)); setScreen("chapter"); setChapterSurface("script"); }}>Crear el primer capítulo</button>
@@ -259,7 +347,7 @@ export function CineSeriesStudio({
                     <span className="hero-copy">
                       <p className="kicker">Serie · {data.universe?.visualDirection?.aspectRatio || data.visualDirection.aspectRatio}</p>
                       <h1>{seriesTitle || "Serie"}</h1>
-                      <p>{counts.characters} personajes · {counts.locations} localizaciones · {counts.props} objetos · {chapters.length} capítulos</p>
+                      <p>{plural(counts.characters, "personaje", "personajes")} · {plural(counts.locations, "localización", "localizaciones")} · {plural(counts.props, "objeto", "objetos")} · {plural(chapters.length, "capítulo", "capítulos")}</p>
                       {chapters[0] ? <span className="primary">Continuar producción</span> : null}
                     </span>
                   </button>
@@ -277,6 +365,7 @@ export function CineSeriesStudio({
                   </div>
                   <div className="row">
                     <button type="button" className="primary" onClick={openUniverseFile}>Importar referencias</button>
+                    {pendingItems.length && !pendingImport ? <button type="button" className="ghost" disabled={analyzingVision} onClick={() => setCompleteOpen(true)}>Completar análisis del universo</button> : null}
                     {pendingImport ? <button type="button" className="ghost" onClick={() => setScreen("import")}>Revisar universo</button> : null}
                     {readingImport ? <p className="note">Leyendo el documento. No se genera ninguna imagen.</p> : null}
                     {importError ? <p className="note">{importError}</p> : null}
@@ -324,10 +413,25 @@ export function CineSeriesStudio({
             </>
           ) : null}
           {screen === "chapter" && !active ? <p className="note">Todavía no hay capítulos.</p> : null}
-          {screen === "import" ? <CineUniverseImportReview data={data} onChange={onChange} onAnalyze={analyzeUniverse} analyzing={analyzingVision} message={importError} /> : null}
+          {screen === "import" ? <CineUniverseImportReview data={data} onChange={onChange} onAnalyze={analyzeUniverse} analyzing={analyzingVision} message={importError} progress={visionStatus} /> : null}
+          {visionStatus && screen !== "import" ? <p className="note" role="status">{visionStatus}</p> : null}
+          {importError && screen !== "import" ? <p role="alert" style={{ color: "#f0b4b4" }}>{importError}</p> : null}
         </main>
       </div>
       <input ref={universeFileRef} className="is-hidden" type="file" multiple accept="application/pdf,.pdf,.docx,image/*" aria-label="Importar referencias" onChange={(event) => void readUniverseFile(event.target.files)} />
+      {completeOpen ? (
+        <div className="dialog" role="dialog" aria-label="Completar análisis del universo">
+          <article style={{ width: "min(520px, 100%)" }}>
+            <h2>Completar análisis del universo</h2>
+            <p className="note">{pendingScope.covered} recursos pendientes en {pendingScope.calls} {pendingScope.calls === 1 ? "llamada" : "llamadas"} · estimación {pendingScope.usd.toFixed(4)} USD. Las fichas ya leídas no se envían. Si una llamada falla, no se repite.{pendingScope.waiting ? ` ${pendingScope.waiting} quedan fuera de este límite y seguirán pendientes.` : ""}</p>
+            <p>{pendingItems.slice(0, 8).map((item) => item.name).join(", ")}{pendingItems.length > 8 ? ` y ${pendingItems.length - 8} más` : ""}</p>
+            <div className="row">
+              <button type="button" className="ghost" onClick={() => setCompleteOpen(false)}>Cancelar</button>
+              <button type="button" className="primary" onClick={() => void completeUniverse()}>Confirmar análisis</button>
+            </div>
+          </article>
+        </div>
+      ) : null}
       {deleteChapterId ? (
         <div className="dialog" role="alertdialog" aria-label="Eliminar capítulo">
           <article>

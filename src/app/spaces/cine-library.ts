@@ -64,14 +64,31 @@ export const CHARACTER_REFERENCE_VIEWS: Array<[string, string]> = [
 ];
 
 export const LOCATION_REFERENCE_VIEWS: Array<[string, string]> = [
-  ["wide", "Plano general"],
-  ["front", "Vista frontal"],
-  ["side", "Vista lateral"],
-  ["reverse", "Contraplano"],
-  ["detail", "Detalle"],
-  ["plan", "Planta"],
-  ["lighting", "Iluminación"],
+  ["wide", "Vista general"],
+  ["interior", "Interior"],
+  ["exterior", "Exterior"],
+  ["perspective", "Perspectiva"],
+  ["zone", "Zona"],
+  ["detail", "Detalle arquitectónico"],
   ["other", "Otra"],
+];
+
+export const PROP_REFERENCE_VIEWS: Array<[string, string]> = [
+  ["wide", "Vista general"],
+  ["detail", "Detalle"],
+  ["perspective", "Perspectiva"],
+  ["material", "Material"],
+  ["context", "Referencia contextual"],
+];
+
+export const LOOK_REFERENCE_VIEWS: Array<[string, string]> = [
+  ["style", "Estilo"],
+  ["composition", "Composición"],
+  ["lighting", "Iluminación"],
+  ["color", "Color"],
+  ["texture", "Textura"],
+  ["photography", "Fotografía"],
+  ["continuity", "Continuidad"],
 ];
 
 export const LOOK_KIND_LABELS: Record<CineLookKind, string> = {
@@ -290,6 +307,25 @@ export function duplicateLibraryEntity(data: CineNodeData, kind: LibraryKind, id
   if (!card) return data;
   const copy = { ...clone(card), id: makeCineId(`cine_${kind}`), name: `${card.name} copia`, isLocked: false, libraryStatus: "draft" as const };
   return writeCards(data, kind, [...cards(data, kind), copy]);
+}
+
+export function removeLibraryReference(data: CineNodeData, kind: LibraryVisualKind, id: string, referenceId: string): LibraryWrite {
+  const card = cards(data, kind).find((item) => item.id === id);
+  const reference = card?.references?.find((item) => item.id === referenceId);
+  if (!card || !reference) return { ok: false, reason: "missing", data };
+  if (reference.role === "master" && (card.isLocked || card.libraryStatus === "locked")) return { ok: false, reason: "locked", data };
+  const dependents = reference.role === "master" ? libraryDependents(data, kind, id) : [];
+  if (dependents.length) return { ok: false, reason: "dependencies", data, dependents };
+  const remaining = (card.references ?? []).filter((item) => item.id !== referenceId);
+  const nextMaster = remaining.find((item) => item.role === "master") ?? remaining[0];
+  const next = mapCard(data, kind, id, (current) => ({
+    ...current,
+    references: remaining.map((item) => item.id === nextMaster?.id ? { ...item, role: "master" as const } : { ...item, role: item.role === "master" ? "extra" as const : item.role }),
+    referenceImageAssetId: nextMaster?.assetId,
+    referenceImageS3Key: nextMaster?.s3Key,
+    ...(reference.role === "master" && current.approvedImageAssetId === reference.assetId ? { approvedImageAssetId: undefined, approvedImageS3Key: undefined, libraryStatus: "draft" as const } : {}),
+  }));
+  return { ok: true, data: next ?? data };
 }
 
 export function deleteLibraryEntity(data: CineNodeData, kind: LibraryKind, id: string): LibraryWrite {

@@ -21,6 +21,8 @@ export type UniverseExtractImage = {
   h: number;
   assetId: string;
   parentIndex?: number;
+  /** El storyboard entra en los últimos lotes. */
+  deferred?: boolean;
 };
 
 const SECTION = new Set([
@@ -205,16 +207,14 @@ export function proposeUniverseImport(
       confidence = "proposal";
     } else if (!name) {
       const count = items.filter((item) => item.kind === kind && item.page === image.page).length + 1;
-      const pageText = fold(labels.map((label) => label.text).join(" "));
-      const saysOut = /\bexteriores?\b/.test(pageText);
-      const saysIn = /\binteriores?\b/.test(pageText);
+      const near = fold(labels.filter((label) => covers(image, label)).map((label) => label.text).join(" "));
       name = kind === "location"
-        ? (saysOut && !saysIn ? `Exterior ${count}` : saysIn && !saysOut ? `Interior ${count}` : `Pendiente de nombrar ${count}`)
+        ? (/\bexterior/.test(near) ? `Exterior ${count}` : /\binterior/.test(near) ? `Interior ${count}` : `Localización pendiente de identificar${count > 1 ? ` ${count}` : ""}`)
         : kind === "storyboard" ? `Referencia ${count}` : kind === "character" ? `Personaje ${count}` : "Referencia visual";
     }
-    const pageText = fold(labels.map((label) => label.text).join(" "));
+    const nearText = fold(labels.filter((label) => covers(image, label)).map((label) => label.text).join(" "));
     const setting: CineUniverseImportItem["setting"] | undefined = kind === "location"
-      ? (/\bexteriores?\b/.test(pageText) && !/\binteriores?\b/.test(pageText) ? "exterior" : /\binteriores?\b/.test(pageText) && !/\bexteriores?\b/.test(pageText) ? "interior" : undefined)
+      ? (/\bexterior/.test(nearText) && !/\binterior/.test(nearText) ? "exterior" : /\binterior/.test(nearText) && !/\bexterior/.test(nearText) ? "interior" : undefined)
       : undefined;
 
     if (kind === "character" || kind === "location") {
@@ -431,6 +431,35 @@ function resolveTarget(
   const card = pool?.find((entry) => entry.id === id);
   if (!card) return null;
   return { id, locked: Boolean(card.isLocked) };
+}
+
+export function isGenericUniverseName(name: string): boolean {
+  const folded = name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+  return /^(interior|exterior|localizacion pendiente|personaje(?: \d+)?|referencia visual|vista por asignar|hoja de modelos)\b/.test(folded);
+}
+
+/** Escribe en las fichas ya guardadas solo lo que la visión acaba de leer. No pisa un nombre que el director haya cambiado. */
+export function absorbAnalyzedUniverse(data: CineNodeData, proposalId: string): CineNodeData {
+  const proposal = data.universe?.importProposals?.find((item) => item.id === proposalId);
+  if (!proposal || !data.universe) return data;
+  let next = data;
+  for (const item of proposal.items) {
+    if (!item.analyzed || !item.assetId) continue;
+    if (item.kind !== "character" && item.kind !== "location" && item.kind !== "prop") continue;
+    const libraryKind = item.kind === "location" ? "location" : item.kind === "prop" ? "prop" : "character";
+    const pool = libraryKind === "location" ? next.universe?.locations : libraryKind === "prop" ? next.universe?.props : next.universe?.characters;
+    const card = pool?.find((entry) => entry.referenceImageAssetId === item.assetId || entry.references?.some((reference) => reference.assetId === item.assetId));
+    if (!card) continue;
+    const generic = isGenericUniverseName(card.name);
+    const patch: Record<string, unknown> = {};
+    if (generic && item.name && !isGenericUniverseName(item.name)) patch.name = item.name;
+    if (item.description && !card.description) patch.description = item.description;
+    if (libraryKind === "character" && item.appearance && "appearance" in card && !card.appearance) patch.appearance = item.appearance;
+    if (libraryKind === "character" && item.wardrobe && "wardrobe" in card && !card.wardrobe) patch.wardrobe = item.wardrobe;
+    if (libraryKind === "location" && item.setting && generic) patch.type = item.setting;
+    if (Object.keys(patch).length) next = updateLibraryEntity(next, libraryKind, card.id, patch);
+  }
+  return next;
 }
 
 function mapProposal(data: CineNodeData, proposalId: string, update: (proposal: CineUniverseImportProposal) => CineUniverseImportProposal): CineNodeData {

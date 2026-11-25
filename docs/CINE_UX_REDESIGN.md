@@ -80,3 +80,19 @@ Corrección sobre el estudio real, no un prototipo nuevo. La Fase 8 no empieza.
 El inspector de biblioteca ya no usa una rejilla de dos columnas dentro de los 320 px: la ficha es vertical, la imagen cabe entera, hay «Cerrar» y el tipo interior/exterior está a la vista. Los títulos de tarjeta se cortan a dos líneas. «Importar referencias», «Organizar con IA» y «Guardar universo» sustituyen a los nombres internos. El guion empieza por adjuntar o pegar; después se elige si Cine propone los planos o si se respetan los del documento.
 
 La llamada ya hecha sobre el PDF de la Diputación no se repite. El resultado visible explica personajes, espacios, lo que no entró en las 16 imágenes y que la dirección artística no se propuso.
+
+Una confirmación puede autorizar hasta 4 lotes. Lo ya leído no se reenvía. «Completar análisis del universo» cubre solo lo pendiente. Cada imagen se amplía, se descarga, se sustituye o se edita con Image Creation. No hay un recorte propio: si no está en Image Creation, el botón no aparece. Un guion fotografiado sigue pidiéndose pegar; la transcripción automática queda propuesta y sin llamada.
+
+## Refinamiento de maquetación — 25 nov 2026
+
+El inspector deja de forzar una caja 3:4: la imagen usa su proporción, con 240 px de alto máximo. Las acciones son Ver, Editar, Cambiar, Bajar y Más; el texto largo ya no se parte en tres líneas. Abrir el inspector no convierte las localizaciones en una sola columna. Las tarjetas de capítulo tienen un ancho máximo de 240 px, así que una serie de un capítulo no muestra un bloque vacío a pantalla completa. Los plurales del resumen salen en singular cuando hay uno.
+
+Cada biblioteca tiene un solo botón principal. Importar imágenes, importar documento, crear con IA y crear a mano viven en ese menú. Cancelar el selector de archivos no crea una ficha.
+
+Las referencias de composición ya no ofrecen cuerpo entero, rostro ni vestuario. El atrezo ofrece vista general, detalle, perspectiva, material y referencia contextual. Una foto apaisada importada como objeto se marca como referencia contextual. Una hoja ancha con varios personajes nuevos en la misma página avisa de que no debe ser la imagen principal.
+
+La dirección muestra descripción, estética, formato, iluminación y color antes del moodboard. Cámara y modo quedan en configuración avanzada. Si el texto aceptado describe plastilina o animación y los presets siguen siendo Naturalista y Film Emulation, pasan a animación y un acabado mate, y el prompt de generación no envía la instrucción realista.
+
+El guion no enseña la interpretación ni Preparar planos hasta que hay texto o un documento. Doble clic amplía la imagen. Escape cierra el visor y, si no hay visor, el inspector.
+
+Pendiente, sin controles ficticios: selección múltiple con aprobación conjunta, centro de pendientes como vista propia, indicador de guardado, portada editable, menú en cada tarjeta de capítulo sin abrirlo, atajos de flechas dentro del visor y recorte local de un objeto dentro de una escena. La Fase 8 no empieza. El lienzo autenticado no se ha recorrido en esta pasada.

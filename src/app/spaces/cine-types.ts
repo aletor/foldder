@@ -360,6 +360,8 @@ export type CineUniverseImportItem = {
   textures?: string[];
   /** La asociación no es bastante fiable y espera al director. */
   review?: boolean;
+  /** Ya hay una lectura válida. No se vuelve a enviar salvo un análisis nuevo pedido por el director. */
+  analyzed?: boolean;
   provenance?: { document?: string; page?: number; image?: number; x?: number; y?: number; w?: number; h?: number };
 };
 
@@ -1485,6 +1487,7 @@ function normalizeImportProposals(raw: unknown): CineUniverseImportProposal[] | 
         ...(asStringArray(proposal.zones).length ? { zones: asStringArray(proposal.zones) } : {}),
         ...(asStringArray(proposal.textures).length ? { textures: asStringArray(proposal.textures) } : {}),
         ...(proposal.review === true ? { review: true } : {}),
+        ...(proposal.analyzed === true ? { analyzed: true } : {}),
         ...(Object.keys(provenance).length ? {
           provenance: {
             document: asString(provenance.document) || undefined,

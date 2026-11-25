@@ -27,12 +27,14 @@ export function CineUniverseImportReview({
   onAnalyze,
   analyzing = false,
   message = "",
+  progress = "",
 }: {
   data: CineNodeData;
   onChange: (next: CineNodeData) => void;
   onAnalyze?: () => Promise<void>;
   analyzing?: boolean;
   message?: string;
+  progress?: string;
 }) {
   const proposal = pending(data);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -138,7 +140,7 @@ export function CineUniverseImportReview({
             <h2>Organizar con IA</h2>
             <p className="note">{universeVisionCostLabel(visionImages.length)}{omitted ? ` ${omitted} quedan fuera: primero entran personajes y espacios.` : ""}</p>
             <p className="note">{intelligent ? "Es otra llamada de pago." : "Adjuntar el documento no ha consumido créditos."} La lectura básica se conserva si cancelas.</p>
-            {analyzing ? <p className="note" role="status">Analizando… una sola llamada a Gemini. Puede tardar hasta un minuto.</p> : null}
+            {analyzing ? <p className="note" role="status">{progress || "Analizando. Si una llamada falla, no se repite."}</p> : null}
             {message ? <p role="alert" style={{ color: "#f0b4b4", border: "1px solid #5a3030", padding: "8px 10px" }}>{message}</p> : null}
             <div className="row">
               <button type="button" className="ghost" disabled={analyzing} onClick={() => setBriefing(false)}>{message ? "Cerrar" : "Cancelar"}</button>

@@ -100,10 +100,12 @@ export function CineChapterScriptPanel({ data, onChange }: { data: CineNodeData;
           style={{ display: "block", width: "100%", minHeight: 120, marginTop: 8, background: "#111", border: "1px solid #252525", padding: 8 }}
         />
       </label>
+      {chapter.script.text.trim() || chapter.documents?.length ? (
       <div className="row">
-        <button type="button" className="ghost" aria-pressed={chapter.script.scriptMode === "literary"} onClick={() => onChange(setChapterScriptMode(data, chapter.id, "literary"))}>Dejar que Cine proponga los planos</button>
-        <button type="button" className="ghost" aria-pressed={chapter.script.scriptMode === "technical"} onClick={() => onChange(setChapterScriptMode(data, chapter.id, "technical"))}>Respetar los planos del guion</button>
-        <button type="button" className="primary" onClick={() => onChange(interpretChapter(data, chapter.id))}>Preparar planificación</button>
+        <p className="note">{chapter.script.scriptMode === "technical" ? "Guion técnico detectado en la elección actual. Cine respetará los planos del documento." : "Cine propondrá los planos a partir del texto."}</p>
+        <button type="button" className="ghost" aria-pressed={chapter.script.scriptMode === "literary"} onClick={() => onChange(setChapterScriptMode(data, chapter.id, "literary"))}>Proponer planos</button>
+        <button type="button" className="ghost" aria-pressed={chapter.script.scriptMode === "technical"} onClick={() => onChange(setChapterScriptMode(data, chapter.id, "technical"))}>Respetar los planos</button>
+        <button type="button" className="primary" onClick={() => onChange(interpretChapter(data, chapter.id))}>Preparar planos</button>
         {chapter.pendingDocumentId ? (
           <button type="button" className="text-sm text-amber-100" onClick={() => onChange(acceptPendingDocument(data, chapter.id))}>Usar el documento nuevo</button>
         ) : null}
@@ -111,16 +113,19 @@ export function CineChapterScriptPanel({ data, onChange }: { data: CineNodeData;
           <button type="button" className="text-sm text-amber-100" onClick={() => onChange(acceptProposedPlan(data, chapter.id))}>Revisar y sustituir la planificación</button>
         ) : null}
       </div>
+      ) : <p className="note">Cuando haya texto, podrás preparar los planos. Todavía no hace falta elegir cómo interpretarlos.</p>}
+      {chapter.script.text.trim() || chapter.documents?.length ? (
       <p className="mt-2 text-sm text-white/55">
         {chapter.script.scriptMode === "technical" ? "Se respetan los planos del guion" : "Cine propondrá los planos"}
         {chapter.script.sourceName ? ` · ${chapter.script.sourceName}` : ""}
         {chapter.scenes.length ? ` · ${chapter.scenes.length} planos · ${total}s` : ""}
         {chapter.declaredDurationSeconds ? ` · documento ${chapter.declaredDurationSeconds}s` : ""}
       </p>
+      ) : null}
       {message ? <p className="mt-1 text-sm text-white/45">{message}</p> : null}
       {chapter.pendingDocumentId ? <p className="mt-1 text-sm text-amber-100/80">Hay un documento nuevo. La planificación aprobada sigue vigente hasta que lo aceptes.</p> : null}
       {activeDocument?.needsVisualAnalysis ? (
-        <p className="mt-1 text-sm text-amber-100/80">Este original no tiene capa de texto suficiente. Importarlo no gasta créditos. Pega la lectura en el guion para interpretarla. No se lanza una lectura visual automática.</p>
+        <p className="mt-1 text-sm text-amber-100/80">Este original no tiene capa de texto suficiente. Importarlo no gasta créditos. Pega la lectura en el guion para interpretarla. La misma visión del universo podría transcribirlo más adelante, en una llamada que tendrías que confirmar. Hoy no se lanza sola.</p>
       ) : null}
       {chapter.planningReview === "needs_user_match" ? <p className="mt-1 text-sm text-amber-100/80">No se puede emparejar esta versión con la planificación anterior. No se ha sustituido.</p> : null}
       {chapter.timing?.length ? (

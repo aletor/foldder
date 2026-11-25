@@ -1,10 +1,12 @@
 import { estimateGeminiUsd } from "@/lib/pricing-config";
 import type { CineNodeData, CineUniverseImportItem, CineUniverseImportProposal } from "./cine-types";
-import type { UniverseExtractImage } from "./cine-universe-import";
+import { absorbAnalyzedUniverse, type UniverseExtractImage } from "./cine-universe-import";
 
 export const UNIVERSE_VISION_ROUTE = "/api/spaces/cine/universe-vision";
 export const UNIVERSE_VISION_MODEL = "gemini-2.5-flash";
 export const UNIVERSE_VISION_MAX_IMAGES = 16;
+/** Tope operativo: 4 llamadas por confirmación. Lo que sobre queda pendiente, a la vista. */
+export const UNIVERSE_VISION_MAX_BATCHES = 4;
 
 const VIEWS = new Set(["front", "profile", "back", "three_quarter", "expression", "face", "wardrobe", "texture"]);
 
@@ -128,6 +130,8 @@ export type UniverseVisionBody = {
   images: Array<{ index: number; page: number; x: number; y: number; w: number; h: number; dataUrl: string }>;
   pages: Array<{ page: number; text: string }>;
   existing: Array<{ kind: string; name: string; locked: boolean }>;
+  /** Nombres ya leídos en lotes anteriores o en el universo. No se duplican. */
+  known?: string[];
 };
 
 export function universeVisionEstimateUsd(imageCount: number): number {
@@ -137,10 +141,25 @@ export function universeVisionEstimateUsd(imageCount: number): number {
   return Math.round(estimateGeminiUsd(UNIVERSE_VISION_MODEL, inputTokens, outputTokens) * 10_000) / 10_000;
 }
 
+export function universeVisionScope(imageCount: number): { total: number; covered: number; waiting: number; calls: number; usd: number } {
+  const total = Math.max(0, Math.round(imageCount));
+  const covered = Math.min(total, UNIVERSE_VISION_MAX_IMAGES * UNIVERSE_VISION_MAX_BATCHES);
+  const calls = covered === 0 ? 0 : Math.ceil(covered / UNIVERSE_VISION_MAX_IMAGES);
+  let usd = 0;
+  let left = covered;
+  for (let call = 0; call < calls; call += 1) {
+    const size = Math.min(UNIVERSE_VISION_MAX_IMAGES, left);
+    usd += universeVisionEstimateUsd(size);
+    left -= size;
+  }
+  return { total, covered, waiting: total - covered, calls, usd: Math.round(usd * 10_000) / 10_000 };
+}
+
 export function universeVisionCostLabel(imageCount: number): string {
-  const count = Math.min(UNIVERSE_VISION_MAX_IMAGES, Math.max(0, Math.round(imageCount)));
-  const usd = universeVisionEstimateUsd(Math.max(count, 1));
-  return `${count} imágenes en una llamada a Gemini 2.5 Flash · estimación ${usd.toFixed(4)} USD. No se generan imágenes. Si falla, no se reintenta.`;
+  const scope = universeVisionScope(imageCount);
+  const calls = Math.max(scope.calls, 1);
+  const waiting = scope.waiting ? ` ${scope.waiting} superan el límite de ${UNIVERSE_VISION_MAX_IMAGES * UNIVERSE_VISION_MAX_BATCHES} y quedarán pendientes.` : "";
+  return `${scope.covered} imágenes en ${calls} ${calls === 1 ? "llamada" : "llamadas"} a Gemini 2.5 Flash · estimación ${scope.usd.toFixed(4)} USD. No se generan imágenes. Si una falla, no se reintenta y se conservan los lotes ya hechos.${waiting}`;
 }
 
 type VisionImage = UniverseExtractImage & { deferred?: boolean };
@@ -164,6 +183,26 @@ export function selectUniverseVisionImages<T extends UniverseExtractImage>(image
   return chosen;
 }
 
+export function planUniverseVisionBatches<T extends UniverseExtractImage>(images: T[]): { batches: T[][]; waiting: T[] } {
+  const deferred = (image: T) => Boolean((image as VisionImage).deferred);
+  const ordered = [...images].sort((a, b) => Number(deferred(a)) - Number(deferred(b)) || a.page - b.page || Number(a.parentIndex != null) - Number(b.parentIndex != null) || a.index - b.index);
+  const cap = UNIVERSE_VISION_MAX_IMAGES * UNIVERSE_VISION_MAX_BATCHES;
+  const covered = ordered.slice(0, cap);
+  const batches: T[][] = [];
+  for (let index = 0; index < covered.length; index += UNIVERSE_VISION_MAX_IMAGES) batches.push(covered.slice(index, index + UNIVERSE_VISION_MAX_IMAGES));
+  return { batches, waiting: ordered.slice(cap) };
+}
+
+/** Lectura ya válida, incluida la importación hecha antes de guardar este campo. */
+export function itemWasAnalyzed(item: CineUniverseImportItem): boolean {
+  if (item.analyzed) return true;
+  if (item.kind !== "location" && item.review === true) return true;
+  if (item.appearance || item.wardrobe) return true;
+  if (item.relation === "duplicate" || item.relation === "wardrobe" || item.relation === "complement" || item.relation === "master_proposal") return true;
+  if (item.kind === "prop" && Boolean(item.description)) return true;
+  return false;
+}
+
 export function universeVisionCandidates(items: CineUniverseImportItem[]): VisionImage[] {
   return items.flatMap((item) => {
     if (!item.assetId?.startsWith("data:image") || item.provenance?.image == null) return [];
@@ -183,8 +222,8 @@ export function universeVisionCandidates(items: CineUniverseImportItem[]): Visio
   });
 }
 
-export function universeVisionBody(data: CineNodeData, images: UniverseExtractImage[], pages: Array<{ page: number; text: string }> = []): UniverseVisionBody {
-  const selected = selectUniverseVisionImages(images).filter((image) => image.assetId.startsWith("data:image"));
+export function universeVisionBody(data: CineNodeData, images: UniverseExtractImage[], pages: Array<{ page: number; text: string }> = [], known: string[] = []): UniverseVisionBody {
+  const selected = images.filter((image) => image.assetId.startsWith("data:image")).slice(0, UNIVERSE_VISION_MAX_IMAGES);
   const universe = data.universe;
   return {
     images: selected.map((image) => ({
@@ -202,6 +241,7 @@ export function universeVisionBody(data: CineNodeData, images: UniverseExtractIm
       ...(universe?.locations ?? []).map((card) => ({ kind: "location", name: card.name, locked: Boolean(card.isLocked) })),
       ...(universe?.props ?? []).map((card) => ({ kind: "prop", name: card.name, locked: Boolean(card.isLocked) })),
     ],
+    known: [...new Set(known.map((name) => name.trim()).filter(Boolean))].slice(0, 40),
   };
 }
 
@@ -222,7 +262,11 @@ export function universeVisionPrompt(body: UniverseVisionBody): string {
     "characters[].views[].view es front, profile, back, three_quarter, expression, face, wardrobe o texture.",
     "Cada espacio visible va en locations, con setting interior o exterior. Una fachada, una calle o un paisaje es exterior. No uses interior si no se ve un interior.",
     "Si un espacio no tiene nombre escrito, propon un nombre descriptivo de lo que se ve, no un número.",
-    "direction es obligatorio: technique, style, materials, palette, lighting y observable. Si las figuras parecen plastilina, stop-motion o ilustración, escríbelo. direction.unverified guarda lo que una imagen fija no puede demostrar.",
+    "direction es obligatorio. Rellena technique, style, realism, materials, textures, palette, lighting, photography, composition, cinematic y observable.",
+    "Si las figuras parecen plastilina, stop-motion o ilustración, escríbelo en technique y materials.",
+    "Si no puedes determinar un campo, escribe exactamente: no se puede determinar.",
+    "direction.unverified guarda lo que una imagen fija no puede demostrar.",
+    "No repitas un nombre que ya esté identificado. Añade la vista a ese nombre.",
     "",
     "IMÁGENES",
     catalog || "Ninguna.",
@@ -232,11 +276,19 @@ export function universeVisionPrompt(body: UniverseVisionBody): string {
     "",
     "FICHAS QUE YA EXISTEN",
     existing || "Ninguna.",
+    "",
+    "YA IDENTIFICADOS — no crees otro recurso con el mismo nombre",
+    body.known?.length ? body.known.join("\n") : "Ninguno.",
   ].join("\n");
 }
 
 function text(value: unknown, max = 400): string {
   return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
+}
+
+function observed(value: unknown, max = 400): string {
+  const clean = text(value, max);
+  return /no se puede determinar|desconocido|n\/a/i.test(clean) ? "" : clean;
 }
 
 function confidence(value: unknown): "high" | "review" {
@@ -388,18 +440,18 @@ export function sanitizeUniverseVision(raw: unknown): UniverseVisionReading | nu
     ? { observable: directionRaw }
     : record(directionRaw);
   const direction = {
-    technique: text(directionRow.technique ?? directionRow.tecnica),
-    style: text(directionRow.style ?? directionRow.estilo),
-    realism: text(directionRow.realism ?? directionRow.realismo, 40),
-    materials: text(directionRow.materials ?? directionRow.materiales),
-    textures: text(directionRow.textures ?? directionRow.texturas),
-    palette: text(directionRow.palette ?? directionRow.paleta),
-    lighting: text(directionRow.lighting ?? directionRow.iluminacion ?? directionRow.luz),
-    photography: text(directionRow.photography ?? directionRow.fotografia),
-    composition: text(directionRow.composition ?? directionRow.composicion),
-    cinematic: text(directionRow.cinematic ?? directionRow.cinematografia),
-    observable: text(directionRow.observable ?? directionRow.observado ?? directionRow.summary ?? directionRow.resumen, 600),
-    unverified: text(directionRow.unverified ?? directionRow.noVerificable ?? directionRow.unverifiedNotes, 240),
+    technique: observed(directionRow.technique ?? directionRow.tecnica),
+    style: observed(directionRow.style ?? directionRow.estilo),
+    realism: observed(directionRow.realism ?? directionRow.realismo, 40),
+    materials: observed(directionRow.materials ?? directionRow.materiales),
+    textures: observed(directionRow.textures ?? directionRow.texturas),
+    palette: observed(directionRow.palette ?? directionRow.paleta),
+    lighting: observed(directionRow.lighting ?? directionRow.iluminacion ?? directionRow.luz),
+    photography: observed(directionRow.photography ?? directionRow.fotografia),
+    composition: observed(directionRow.composition ?? directionRow.composicion),
+    cinematic: observed(directionRow.cinematic ?? directionRow.cinematografia),
+    observable: observed(directionRow.observable ?? directionRow.observado ?? directionRow.summary ?? directionRow.resumen, 600),
+    unverified: observed(directionRow.unverified ?? directionRow.noVerificable ?? directionRow.unverifiedNotes, 240),
   };
   const hasDirection = Object.values(direction).some(Boolean);
   if (!characters.length && !locations.length && !props.length && !hasDirection) return null;
@@ -443,7 +495,8 @@ function directionText(direction: NonNullable<UniverseVisionReading["direction"]
 export function applyUniverseVision(data: CineNodeData, proposalId: string, raw: unknown): CineNodeData {
   const reading = sanitizeUniverseVision(raw);
   const proposal = data.universe?.importProposals?.find((item) => item.id === proposalId);
-  if (!reading || !proposal || proposal.status !== "pending_review" || !data.universe) return data;
+  if (!reading || !proposal || !data.universe) return data;
+  if (proposal.status !== "pending_review" && proposal.status !== "applied") return data;
   const claimed = new Set<number>();
   let items = proposal.items.map((item) => ({ ...item }));
   const byImage = new Map<number, CineUniverseImportItem>();
@@ -461,13 +514,13 @@ export function applyUniverseVision(data: CineNodeData, proposalId: string, raw:
     return undefined;
   };
   const patch = (id: string, values: Partial<CineUniverseImportItem>) => {
-    items = items.map((item) => item.id === id ? { ...item, ...values } : item);
+    items = items.map((item) => item.id === id ? { ...item, ...values, analyzed: true } : item);
   };
   const take = (image: number) => {
     const index = resolve(image);
     if (index == null || claimed.has(index)) return undefined;
     const item = byImage.get(index);
-    if (!item || item.kind === "storyboard") return undefined;
+    if (!item || itemWasAnalyzed(item)) return undefined;
     claimed.add(index);
     return item;
   };
@@ -587,15 +640,15 @@ export function applyUniverseVision(data: CineNodeData, proposalId: string, raw:
     });
   }
 
-  const prompt = reading.direction ? directionText(reading.direction) : proposal.directionPrompt;
+  const freshDirection = reading.direction ? directionText(reading.direction) : "";
+  const prompt = proposal.directionAccepted ? proposal.directionPrompt : freshDirection || proposal.directionPrompt;
   const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
-  const analyzed = new Set(catalog);
-  const omitted = universeVisionCandidates(items).map((image) => image.index).filter((index) => !analyzed.has(index));
+  const omitted = items.flatMap((item) => item.assetId && item.disposition !== "discard" && !itemWasAnalyzed(item) && item.provenance?.image != null ? [item.provenance.image] : []);
   const next: CineUniverseImportProposal = {
     ...proposal,
     items,
     analysis: "intelligent",
-    directionAccepted: false,
+    directionAccepted: Boolean(proposal.directionAccepted),
     visionReport: {
       analyzed: catalog.length,
       omitted,
@@ -609,11 +662,12 @@ export function applyUniverseVision(data: CineNodeData, proposalId: string, raw:
     ...(prompt ? { directionPrompt: prompt } : {}),
     directionNote: "Propuesta visual editable. No sustituye una dirección ya aprobada y no entra hasta que la aceptes.",
   };
-  return {
+  const withProposal: CineNodeData = {
     ...data,
     universe: {
       ...data.universe,
       importProposals: data.universe.importProposals?.map((item) => item.id === proposalId ? next : item),
     },
   };
+  return proposal.status === "applied" ? absorbAnalyzedUniverse(withProposal, proposalId) : withProposal;
 }
