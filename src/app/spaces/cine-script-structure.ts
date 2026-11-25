@@ -252,7 +252,7 @@ export function readProductionDocument(document: Pick<CineScriptDocument, "pages
   };
 }
 
-function presentNames(value: string): string {
+export function presentNames(value: string): string {
   return value
     .replace(/desde la posici[oó]n de [^.,]{0,32}/gi, " ")
     .replace(/vist[oa]s? desde[^.]{0,48}/gi, " ")

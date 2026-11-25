@@ -1,5 +1,6 @@
 import { estimateWalletCostForRoute } from "@/lib/wallet-cost-estimates";
 import { libraryMaster } from "./cine-library";
+import { charactersOnCamera, resolveScenePlace, wardrobeForFrame } from "./cine-shot-resolve";
 import type {
   CineCharacter,
   CineContinuityLink,
@@ -303,8 +304,8 @@ function selectReferences(scene: CineScene, previous: CineScene | undefined, lin
   }
   if (link === "direct" && previous) {
     const previousFrame = previous.frames.end || previous.frames.single || previous.frames.start;
-    const assetId = previousFrame?.approvedImageAssetId || previousFrame?.imageAssetId;
-    if (assetId && previousFrame?.status === "approved") {
+    const assetId = previousFrame?.status === "approved" ? previousFrame.approvedImageAssetId || previousFrame.imageAssetId : undefined;
+    if (previousFrame && assetId) {
       optional.push({
         entityId: previousFrame.id,
         entityKind: "frame",
@@ -344,8 +345,12 @@ function proposalFor(scene: CineScene, library: Library): string | undefined {
   const named = scene.characters
     .map((id) => library.characters.find((item) => item.id === id))
     .filter((item): item is CineCharacter => Boolean(item?.wardrobe) && !text.includes("blazer") && !text.includes("vestuario"));
-  if (!named.length) return undefined;
-  return `El vestuario no está descrito en este plano. Se propone el de la ficha: ${named.map((item) => `${item.name}, ${item.wardrobe}`).join("; ")}.`;
+  const wearable = named.flatMap((item) => {
+    const clothes = wardrobeForFrame(item.wardrobe);
+    return clothes ? [`${item.name}, ${clothes}`] : [];
+  });
+  if (!wearable.length) return undefined;
+  return `El vestuario no está descrito en este plano. Se propone el de la ficha: ${wearable.join("; ")}.`;
 }
 
 export function planChapterStoryboard(data: CineNodeData, scenes = data.scenes): StoryboardPlan {
@@ -406,10 +411,33 @@ function sceneHasImage(scene: CineScene): boolean {
   return [scene.frames.single, scene.frames.start, scene.frames.end, ...(scene.frames.controls ?? [])].some((frame) => frame?.imageAssetId || frame?.approvedImageAssetId);
 }
 
+function alignScenes(scenes: CineScene[], root: CineNodeData): CineScene[] {
+  const library = libraryOf(root);
+  let carry: string | undefined;
+  return scenes.map((scene) => {
+    const characters = charactersOnCamera(scene, library.characters);
+    const draft = { ...scene, characters };
+    let place = resolveScenePlace(root, draft);
+    if (!place && carry) {
+      const carried = library.locations.find((item) => item.id === carry);
+      const interior = /puesto|oficina|mesa|sentad|pantalla|ventanal/.test(`${draft.shot.action} ${draft.document?.locationZone || ""}`.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase());
+      const exterior = carried?.type === "exterior" || carried?.type === "natural";
+      if (carried && interior && !exterior) place = { locationId: carry, zone: draft.document?.locationZone };
+    }
+    if (place?.locationId) carry = place.locationId;
+    return {
+      ...draft,
+      backgroundId: place?.locationId,
+      document: { ...draft.document, locationZone: place?.zone ?? draft.document?.locationZone },
+    };
+  });
+}
+
 export function applyStoryboardDirection(data: CineNodeData, chapterId?: string): CineNodeData {
   const apply = (scenes: CineScene[], root: CineNodeData): CineScene[] => {
-    const plan = planChapterStoryboard(root, scenes);
-    return scenes.map((scene) => {
+    const aligned = alignScenes(scenes, root);
+    const plan = planChapterStoryboard(root, aligned);
+    return aligned.map((scene) => {
       const shot = plan.shots.find((item) => item.sceneId === scene.id);
       if (!shot) return scene;
       const next: CineScene = {
@@ -431,7 +459,7 @@ export function applyStoryboardDirection(data: CineNodeData, chapterId?: string)
       };
       if (sceneHasImage(scene)) return next;
       const withMode: CineScene = { ...next, framesMode: shot.slots.some((slot) => slot.role === "start") ? "start_end" : "single" };
-      const hosted: CineNodeData = { ...root, scenes: scenes.map((item) => item.id === scene.id ? withMode : item) };
+      const hosted: CineNodeData = { ...root, scenes: aligned.map((item) => item.id === scene.id ? withMode : item) };
       const frames = { ...scene.frames };
       if (withMode.framesMode === "single" && !frames.single) frames.single = draftFrame(hosted, withMode, "single");
       if (withMode.framesMode === "start_end") {
@@ -500,13 +528,6 @@ export function storyboardJobBlocked(scenes: CineScene[], job: StoryboardJob): s
   if (job.role === "end" || job.controlIndex != null) {
     const start = scene.frames.start;
     if (!start?.imageAssetId && !start?.approvedImageAssetId) return "El fotograma final espera al inicial.";
-  }
-  if (scene.continuity?.link === "direct") {
-    const previous = ordered.find((item) => item.order === scene.order - 1);
-    const previousFrame = previous?.frames.end || previous?.frames.single;
-    if (previous && job.role !== "end" && job.controlIndex == null && !previousFrame?.imageAssetId && !previousFrame?.approvedImageAssetId) {
-      return `El plano ${scene.order} continúa el ${previous.order}, que todavía no tiene fotograma.`;
-    }
   }
   return null;
 }

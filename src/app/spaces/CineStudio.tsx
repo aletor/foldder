@@ -107,6 +107,7 @@ import { CineProductionChoice } from "./cine/CineProductionChoice";
 import { CineSeriesStudio } from "./cine/CineSeriesStudio";
 import { CinematicStoryboard, CinematicVideo } from "./cine/CinematicProduction";
 import { assembleCineFrameRequest, artDirectionFromReferences } from "./cine-frame-request";
+import { referenceLoaded, referenceStorageKey } from "./cine-shot-resolve";
 import { applyStoryboardDirection, storyboardJobBlocked, toggleStoryboardReference, type StoryboardJob } from "./cine-storyboard";
 import { moveCompositionPanel } from "./cine-composition";
 import { chooseCineSeriesProduction, commitCineIndividualProduction, convertCineIndividualToSeries } from "./cine-series-setup";
@@ -1465,34 +1466,40 @@ export function CineStudio({
       setGenerationMessage(request.blocked);
       return null;
     }
-    if (request?.suggestedLocationId && scene) {
+    if (scene && (request?.suggestedLocationId || request?.castIds)) {
       const placed = {
         ...viewRef.current,
         scenes: viewRef.current.scenes.map((item) => item.id === scene.id ? {
           ...item,
-          backgroundId: request.suggestedLocationId,
-          document: { ...item.document, locationZone: request.suggestedZone ?? item.document?.locationZone },
+          ...(request.castIds ? { characters: request.castIds } : {}),
+          ...(request.suggestedLocationId ? {
+            backgroundId: request.suggestedLocationId,
+            document: { ...item.document, locationZone: request.suggestedZone ?? item.document?.locationZone },
+          } : {}),
         } : item),
       };
       publish(updated(placed));
     }
-    if (session.kind === "frame") patchFrameStatus(session, "generating");
-    setGeneratingTarget(targetKey);
-    setGenerationMessage("Generando imagen 2K...");
     try {
       const planned = request?.references ?? [];
       const rawReferenceImages = planned.length
         ? planned.map((item) => item.assetId).filter((item): item is string => Boolean(item))
         : Array.from(new Set([...(session.metadata?.referenceAssetIds ?? []), ...(session.brandStyleImageUrls ?? []), session.sourceAssetId].filter((item): item is string => Boolean(item))));
       const referenceKeys = planned.length
-        ? planned.map((item) => item.s3Key || resolveCineS3Key(item.assetId)).filter((item): item is string => Boolean(item))
+        ? planned.map((item) => referenceStorageKey(item.assetId, item.s3Key)).filter((item): item is string => Boolean(item))
         : Array.from(new Set([...(session.metadata?.referenceAssetS3Keys ?? []), session.sourceS3Key, ...rawReferenceImages.map((item) => resolveCineS3Key(item))].filter((item): item is string => Boolean(item))));
       const signedPairs = await Promise.all(referenceKeys.map(async (key) => ({ key, url: await presignCineS3Key(key) })));
       const signedReferences = signedPairs.map((item) => item.url).filter((item): item is string => Boolean(item));
       const directReferences = rawReferenceImages.filter((item) => isDirectGeminiReference(item));
       const referenceImages = Array.from(new Set([...signedReferences, ...directReferences])).slice(0, 4);
-      const missingFile = planned.find((item) => item.required && !directReferences.includes(item.assetId || "") && !(item.s3Key && signedPairs.some((pair) => pair.key === item.s3Key && pair.url)));
-      if (missingFile) throw new Error(`No se ha podido cargar la referencia de ${missingFile.label}. La generación se ha detenido.`);
+      const missingFile = planned.find((item) => item.required && !referenceLoaded(item.assetId, item.s3Key, signedPairs));
+      if (missingFile) {
+        setGenerationMessage(`La imagen de ${missingFile.label} se ve en Cine, pero no se ha podido preparar el archivo para el modelo. Elige otra referencia de ${missingFile.label}. No se ha hecho ninguna llamada de pago.`);
+        return null;
+      }
+      if (session.kind === "frame") patchFrameStatus(session, "generating");
+      setGeneratingTarget(targetKey);
+      setGenerationMessage("Generando imagen 2K...");
       const sentPrompt = request?.prompt || session.prompt;
       setGenerationMessage("Confirma el coste para empezar.");
       const result = await geminiGenerateWithServerProgress(
@@ -2094,6 +2101,10 @@ export function CineStudio({
               onAssignLocation={(sceneId, locationId) => mutations.commit((draft) => ({
                 ...draft,
                 scenes: draft.scenes.map((scene) => scene.id === sceneId ? { ...scene, backgroundId: locationId } : scene),
+              }))}
+              onUpdateShot={(sceneId, patch) => mutations.commit((draft) => ({
+                ...draft,
+                scenes: draft.scenes.map((scene) => scene.id === sceneId ? { ...scene, ...patch } : scene),
               }))}
               props={safeData.universe?.props ?? []}
               reusable={safeData.universe?.reusableReferences ?? []}
@@ -2868,7 +2879,7 @@ export function CineStudio({
             )
           ) : null}
       </main>
-      {generationMessage ? (
+      {generationMessage && !cinematicTab ? (
         <div
           className={cx(
             "flex h-10 shrink-0 items-center border-t border-white/10 px-4 text-[10px] font-black uppercase tracking-[0.08em]",

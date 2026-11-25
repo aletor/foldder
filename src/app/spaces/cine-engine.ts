@@ -23,6 +23,7 @@ import {
     createEmptyCineNodeData,
 	} from "./cine-types";
 import { applyLibraryImageResult } from "./cine-library";
+import { wardrobeForFrame } from "./cine-shot-resolve";
 import type { MediaListGroup, MediaListItem, MediaListOutput, MediaListOutputStatus } from "./media-list-output";
 
 const CINE_VISUAL_STYLE_PROMPTS: Record<CineVisualDirection["visualStyle"], string> = {
@@ -1430,7 +1431,7 @@ export function buildCineFramePrompt(args: {
       line("Visual prompt", character.visualPrompt),
       character.isLocked ? line("Locked continuity traits", character.lockedTraits) : null,
       line("Appearance", character.appearance),
-      line("Wardrobe", character.wardrobe),
+      line("Wardrobe", wardrobeForFrame(character.wardrobe)),
     ]),
     props.length ? "PROPS" : null,
     ...props.map((prop) => line(prop.name, prop.description || prop.visualPrompt)),
@@ -1623,7 +1624,7 @@ export function buildCineCharacterPrompt(data: CineNodeData, characterId: string
     line("Character role", character.role),
     line("Character description", character.description),
     line("Visual prompt", character.visualPrompt),
-    line("Wardrobe", character.wardrobe),
+    line("Wardrobe", wardrobeForFrame(character.wardrobe)),
     character.isLocked ? line("Locked continuity traits", character.lockedTraits) : null,
     line("Emotional range", character.emotionalRange),
     "",
@@ -1674,7 +1675,7 @@ export function buildCineCharacterSheetPrompt(data: CineNodeData): string {
       line("Role", character.role),
       line("Description", character.description),
       line("Visual prompt", character.visualPrompt),
-      line("Wardrobe", character.wardrobe),
+      line("Wardrobe", wardrobeForFrame(character.wardrobe)),
       line("Locked traits to preserve exactly", character.lockedTraits),
     ]),
   ].filter((item): item is string => Boolean(item)).join("\n");

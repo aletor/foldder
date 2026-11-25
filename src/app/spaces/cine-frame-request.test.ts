@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { assembleCineFrameRequest, artDirectionFromReferences, referenceIsSendable } from "./cine-frame-request";
+import { referenceLoaded } from "./cine-shot-resolve";
 import { createEmptyCineNodeData, type CineNodeData, type CineScene } from "./cine-types";
 
 function scene(): CineScene {
@@ -60,8 +61,9 @@ function production(): CineNodeData {
 describe("frame generation payload", () => {
   it("does not send the factory realistic preset and does not spend a call while direction is unset", () => {
     const request = assembleCineFrameRequest(production(), scene(), "single");
-    expect(request.blocked).toMatch(/dirección artística/);
+    expect(request.blocked).toBeNull();
     expect(request.prompt).not.toMatch(/Naturalistic realistic|Film emulation|Realism level: realistic/);
+    expect(request.prompt).toContain("attached references");
     expect(request.prompt).toContain("Figura de plastilina");
     expect(request.model).toBe("flash31");
   });
@@ -120,5 +122,69 @@ describe("frame generation payload", () => {
     expect(request.references.length).toBeLessThanOrEqual(4);
     expect(request.references[0]?.id).toBe("lara");
     expect(request.omitted.length).toBeGreaterThan(0);
+  });
+
+  it("treats a visible studio file as loaded once its storage key is signed", () => {
+    const asset = "/api/spaces/s3-file?key=knowledge-files%2Fuser-assets%2Flara.jpg";
+    expect(referenceLoaded(asset, undefined, [{ key: "knowledge-files/user-assets/lara.jpg", url: "https://signed.example/lara" }])).toBe(true);
+    expect(referenceIsSendable(asset)).toBe(true);
+    const data = production();
+    data.visualDirection = { ...data.visualDirection, globalStylePrompt: artDirectionFromReferences() };
+    data.universe = {
+      ...data.universe!,
+      characters: [{
+        ...data.universe!.characters[0]!,
+        referenceImageAssetId: asset,
+        references: [{ id: "face", assetId: asset, role: "extra", classification: "rostro" }],
+      }],
+    };
+    const shot = scene();
+    shot.shot = { ...shot.shot, shotType: "closeup" };
+    const request = assembleCineFrameRequest(data, shot, "single");
+    expect(request.references.find((item) => item.kind === "character")?.s3Key).toBe("knowledge-files/user-assets/lara.jpg");
+    expect(request.blocked).toBeNull();
+  });
+
+  it("keeps Brais alone when Lara is only the camera, and refuses an exterior facade for the office", () => {
+    const data = production();
+    data.visualDirection = { ...data.visualDirection, globalStylePrompt: artDirectionFromReferences() };
+    data.universe = {
+      ...data.universe!,
+      characters: [
+        ...data.universe!.characters,
+        { id: "brais", name: "Brais", role: "protagonist", description: "Figura", visualPrompt: "Figura", wardrobe: "Camisa mostaza. Acreditación: Brais, técnico.", referenceImageAssetId: "https://cdn.example/brais.jpg", references: [], versions: [] },
+      ],
+      locations: [
+        ...data.universe!.locations,
+        { id: "facade", name: "Interior 7", type: "exterior", description: "Fachada del edificio", visualPrompt: "fachada", referenceImageAssetId: "https://cdn.example/facade.jpg", references: [], versions: [] },
+      ],
+    };
+    const shot = scene();
+    shot.characters = ["lara", "brais"];
+    shot.backgroundId = "facade";
+    shot.document = { framing: "Plano entero desde la posición de Lara, como si miráramos con ella.", locationZone: "Puesto de Brais" };
+    shot.shot = { ...shot.shot, shotType: "wide", action: "Brais asoma detrás de una pila de carpetas en el puesto de Brais." };
+    const request = assembleCineFrameRequest(data, shot, "single");
+    expect(request.castIds).toEqual(["brais"]);
+    expect(request.suggestedLocationId).toBe("office");
+    expect(request.references.some((item) => item.id === "lara")).toBe(false);
+    expect(request.references.some((item) => item.assetId === "https://cdn.example/facade.jpg")).toBe(false);
+    expect(request.prompt).not.toMatch(/Acreditación|Naturalistic realistic/);
+    expect(request.prompt).toContain("Camisa mostaza");
+  });
+
+  it("does not send an unapproved frame as continuity", () => {
+    const data = production();
+    data.visualDirection = { ...data.visualDirection, globalStylePrompt: artDirectionFromReferences() };
+    const previous = scene();
+    previous.id = "shot-0";
+    previous.order = 0;
+    previous.shot = { ...previous.shot, action: "Lara mira los interrogantes sobre la mesa." };
+    previous.frames = { single: { id: "bad", role: "single", prompt: "", status: "generated", imageAssetId: "https://cdn.example/realistic.jpg" } };
+    const shot = scene();
+    shot.shot = { ...shot.shot, action: "Los interrogantes siguen sobre la mesa de Lara." };
+    data.scenes = [previous, shot];
+    const request = assembleCineFrameRequest(data, shot, "single");
+    expect(request.references.some((item) => item.assetId === "https://cdn.example/realistic.jpg")).toBe(false);
   });
 });

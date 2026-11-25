@@ -1,6 +1,6 @@
 import { proposalPages, readProductionDocument } from "./cine-script-structure";
 import { attachCompositionPanels } from "./cine-composition";
-import { resolveScenePlace } from "./cine-frame-request";
+import { resolveScenePlace } from "./cine-shot-resolve";
 import { analyzeCineScript } from "./cine-engine";
 import { applyChapterAnalysis, createCineChapter, updateCineChapter } from "./cine-chapters";
 import { createLibraryEntity, importLibraryImages } from "./cine-library";
