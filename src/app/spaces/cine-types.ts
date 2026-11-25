@@ -142,9 +142,26 @@ export type CineContinuityMoment = {
   actionState?: string;
 };
 
+export type CineContinuityLink = "direct" | "scene_change" | "time_jump" | "new_action";
+
+export type CineReferencePick = {
+  entityId: string;
+  entityKind: "character" | "location" | "prop" | "frame" | "look" | "reusable";
+  assetId?: string;
+  versionId?: string;
+  label: string;
+  reason: string;
+  required: boolean;
+  included: boolean;
+};
+
 export type CineShotContinuity = {
   start?: CineContinuityMoment;
   end?: CineContinuityMoment;
+  link?: CineContinuityLink;
+  doubts?: string[];
+  /** Propuesta de dirección. No es un dato del guion. */
+  proposal?: string;
 };
 
 export type CineApprovalState = "pending" | "approved";
@@ -398,6 +415,8 @@ export type CineFrame = {
   approvedImageAssetId?: string;
   approvedImageS3Key?: string;
   status: "draft" | "generating" | "generated" | "edited" | "approved" | "error";
+  /** El fotograma del que dependía cambió. La imagen anterior se conserva. */
+  outdated?: boolean;
   generatedFromStudio?: boolean;
   versions?: CineAssetVersion[];
   metadata?: {
@@ -565,6 +584,7 @@ export type CineImageStudioSession = {
   backgroundId?: string;
   sceneId?: string;
   frameRole?: "single" | "start" | "end";
+  controlIndex?: number;
   prompt: string;
   negativePrompt?: string;
   sourceAssetId?: string;
@@ -655,6 +675,8 @@ export type CineScene = {
   continuity?: CineShotContinuity;
   /** Versiones de referencias usadas al producir este plano. No siguen a la maestra si esa cambia. */
   pinnedReferences?: CinePinnedReference[];
+  /** Referencias elegidas para generar este plano. El inspector puede quitar las que no son imprescindibles. */
+  referencePlan?: CineReferencePick[];
   video?: CineVideoPlan;
   /** Tramos generados cuando la duración editorial no cabe en un solo clip. */
   videoSegments?: CineVideoPlan[];
@@ -1106,6 +1128,7 @@ function normalizeFrame(raw: unknown, fallbackRole: CineFrame["role"]): CineFram
     approvedImageAssetId: asString(row.approvedImageAssetId) || undefined,
     approvedImageS3Key: asString(row.approvedImageS3Key) || undefined,
     status,
+    ...(row.outdated === true ? { outdated: true } : {}),
     generatedFromStudio: Boolean(row.generatedFromStudio),
     ...libraryVersions(row),
     metadata: asRecord(row.metadata) as CineFrame["metadata"],
@@ -1229,8 +1252,41 @@ function normalizeShotContinuity(raw: unknown): CineShotContinuity | undefined {
   const row = asRecord(raw);
   const start = normalizeContinuityMoment(row.start);
   const end = normalizeContinuityMoment(row.end);
-  if (!start && !end) return undefined;
-  return { start, end };
+  const link = asString(row.link);
+  const doubts = asStringArray(row.doubts);
+  const proposal = asString(row.proposal) || undefined;
+  const known = link === "direct" || link === "scene_change" || link === "time_jump" || link === "new_action";
+  if (!start && !end && !known && !doubts.length && !proposal) return undefined;
+  return {
+    ...(start ? { start } : {}),
+    ...(end ? { end } : {}),
+    ...(known ? { link: link as CineShotContinuity["link"] } : {}),
+    ...(doubts.length ? { doubts } : {}),
+    ...(proposal ? { proposal } : {}),
+  };
+}
+
+function normalizeReferencePlan(raw: unknown): CineReferencePick[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const picks = raw.flatMap((item): CineReferencePick[] => {
+    const row = asRecord(item);
+    const entityId = asString(row.entityId);
+    const label = asString(row.label);
+    const entityKind = asString(row.entityKind);
+    if (!entityId || !label) return [];
+    if (!["character", "location", "prop", "frame", "look", "reusable"].includes(entityKind)) return [];
+    return [{
+      entityId,
+      entityKind: entityKind as CineReferencePick["entityKind"],
+      assetId: asString(row.assetId) || undefined,
+      versionId: asString(row.versionId) || undefined,
+      label,
+      reason: asString(row.reason),
+      required: row.required === true,
+      included: row.included !== false,
+    }];
+  });
+  return picks.length ? picks : undefined;
 }
 
 function normalizeApprovals(raw: unknown): CineApprovals | undefined {
@@ -1838,6 +1894,7 @@ export function normalizeCineData(raw: unknown): CineNodeData {
           },
           ...(normalizeShotContinuity(scene.continuity) ? { continuity: normalizeShotContinuity(scene.continuity) } : {}),
           ...(normalizePinnedReferences(scene.pinnedReferences) ? { pinnedReferences: normalizePinnedReferences(scene.pinnedReferences) } : {}),
+          ...(normalizeReferencePlan(scene.referencePlan) ? { referencePlan: normalizeReferencePlan(scene.referencePlan) } : {}),
           video: normalizeVideoPlan(scene.video),
           ...(Array.isArray(scene.videoSegments) ? { videoSegments: scene.videoSegments.map((item) => normalizeVideoPlan(item)) } : {}),
           ...(normalizeApprovals(scene.approvals) ? { approvals: normalizeApprovals(scene.approvals) } : {}),

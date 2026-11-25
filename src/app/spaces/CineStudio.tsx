@@ -106,6 +106,7 @@ import { StudioNodePortal } from "./studio-node/studio-node-architecture";
 import { CineProductionChoice } from "./cine/CineProductionChoice";
 import { CineSeriesStudio } from "./cine/CineSeriesStudio";
 import { CinematicStoryboard, CinematicVideo } from "./cine/CinematicProduction";
+import { applyStoryboardDirection, storyboardJobBlocked, toggleStoryboardReference, type StoryboardJob } from "./cine-storyboard";
 import { chooseCineSeriesProduction, commitCineIndividualProduction, convertCineIndividualToSeries } from "./cine-series-setup";
 import { applyChapterAnalysis, chapterSceneBlocked, commitChapterView, deliverOriginFrame, deliverOriginVideo, markOriginFrameStatus, projectChapterStudio } from "./cine-chapters";
 import { interpretChapter } from "./cine-script";
@@ -1270,7 +1271,8 @@ export function CineStudio({
       ? frame.prompt
       : withBrandPrompt(basePrompt, { includeLogo, scene });
     const brandStyleImageUrls = brandRefsFor(includeLogo);
-    const baseRefs = mode === "edit" && sourceAssetId ? [sourceAssetId] : getCineFrameReferenceAssetIds(safeData, scene.id);
+    const planned = scene.referencePlan?.filter((pick) => pick.included && pick.assetId).map((pick) => pick.assetId!) ?? [];
+    const baseRefs = mode === "edit" && sourceAssetId ? [sourceAssetId] : (planned.length ? planned : getCineFrameReferenceAssetIds(safeData, scene.id));
     onOpenImageStudio({
       cineNodeId: nodeId,
       kind: "frame",
@@ -1308,8 +1310,8 @@ export function CineStudio({
     });
   }, [brainConnected, brandRefsFor, chapterId, characterSheetAsset, characterSheetS3Key, locationSheetAsset, locationSheetS3Key, nodeId, onOpenImageStudio, safeData, withBrandPrompt]);
 
-  const frameSession = useCallback((scene: CineScene, frameRole: CineFrame["role"], mode: "generate" | "edit"): Omit<CineImageStudioSession, "nanoNodeId"> => {
-    const frame = scene.frames[frameRole];
+  const frameSession = useCallback((scene: CineScene, frameRole: CineFrame["role"], mode: "generate" | "edit", options?: { controlIndex?: number; instruction?: string }): Omit<CineImageStudioSession, "nanoNodeId"> => {
+    const frame = options?.controlIndex != null ? scene.frames.controls?.[options.controlIndex] : scene.frames[frameRole];
     const sourceAssetId = mode === "edit" ? (frame?.editedImageAssetId || frame?.approvedImageAssetId || frame?.imageAssetId) : undefined;
     const sourceS3Key = mode === "edit" ? (frame?.editedImageS3Key || frame?.approvedImageS3Key || frame?.imageS3Key) : undefined;
     const basePrompt = frame?.prompt || buildCineFramePrompt({ data: safeData, sceneId: scene.id, frameRole, cineNodeId: nodeId, brainConnected });
@@ -1317,16 +1319,24 @@ export function CineStudio({
       mode: safeData.visualDirection.mode,
       sceneText: [scene.title, scene.visualNotes, scene.visualSummary, scene.sourceText, scene.voiceOver, ...(scene.onScreenText ?? [])].filter(Boolean).join(" "),
     });
-    const prompt = frame?.prompt?.includes("BRAND STYLE")
+    const directed = frame?.prompt?.includes("BRAND STYLE")
       ? frame.prompt
       : withBrandPrompt(basePrompt, { includeLogo, scene });
+    const prompt = options?.instruction ? `${directed}\n\nDirector correction. Keep the identity, the location, the approved art direction and the current image: ${options.instruction}` : directed;
     const brandStyleImageUrls = brandRefsFor(includeLogo);
-    const baseRefs = mode === "edit" && sourceAssetId ? [sourceAssetId] : getCineFrameReferenceAssetIds(safeData, scene.id);
+    const planned = scene.referencePlan?.filter((pick) => pick.included && pick.assetId).map((pick) => pick.assetId!) ?? [];
+    const startAsset = frameRole === "end" || options?.controlIndex != null ? getEffectiveCineFrameAsset(scene.frames.start) : undefined;
+    const baseRefs = mode === "edit" && sourceAssetId
+      ? [sourceAssetId, ...planned.filter((item) => item !== sourceAssetId)].slice(0, 4)
+      : [...planned.filter((item) => scene.referencePlan?.find((pick) => pick.assetId === item)?.required), ...(startAsset ? [startAsset] : []), ...planned.filter((item) => !scene.referencePlan?.find((pick) => pick.assetId === item)?.required)].filter((item, index, list) => list.indexOf(item) === index).slice(0, 4);
+    const chosenRefs = baseRefs.length ? baseRefs : getCineFrameReferenceAssetIds(safeData, scene.id);
+    const referenceAssetIds = brandRefsFor(includeLogo, chosenRefs);
     return {
       cineNodeId: nodeId,
       kind: "frame",
       sceneId: scene.id,
       frameRole,
+      controlIndex: options?.controlIndex,
       prompt,
       negativePrompt: frame?.negativePrompt || buildCineFrameNegativePrompt(),
       sourceAssetId,
@@ -1348,7 +1358,7 @@ export function CineStudio({
         sourceScriptNodeId: safeData.metadata?.sourceScriptNodeId,
         brainNodeId: brainConnected && safeData.visualDirection.useBrain ? safeData.metadata?.brainNodeId : undefined,
         visualCapsuleIds: safeData.visualDirection.visualCapsuleIds,
-        referenceAssetIds: brandRefsFor(includeLogo, baseRefs),
+        referenceAssetIds,
         referenceAssetS3Keys: mode === "edit" && sourceS3Key ? [sourceS3Key] : getCineFrameReferenceS3Keys(safeData, scene.id),
         characterSheetAssetId: safeData.continuity?.useCharacterSheetForFrames ? characterSheetAsset : undefined,
         characterSheetS3Key: safeData.continuity?.useCharacterSheetForFrames ? characterSheetS3Key : undefined,
@@ -1483,6 +1493,7 @@ export function CineStudio({
         ? deliverOriginFrame(latest, {
             sceneId: session.sceneId,
             role: session.frameRole,
+            controlIndex: session.controlIndex,
             baselineAssetId: session.baselineAssetId,
             baselineKnown: session.baselineAssetId !== undefined,
             assetId: result.output,
@@ -1546,6 +1557,35 @@ export function CineStudio({
       await generateImageInCine(frameSession(scene, role, "generate"), `frame:${scene.id}:${role}`);
     }
   }, [frameSession, generateImageInCine, generatingTarget, safeData, sceneBlocked, selectedFrames]);
+
+  const storyboardPauseRef = useRef(false);
+  const runStoryboardJobs = useCallback(async (jobs: StoryboardJob[]) => {
+    if (generatingTarget || !jobs.length) return;
+    storyboardPauseRef.current = false;
+    for (let index = 0; index < jobs.length; index += 1) {
+      if (storyboardPauseRef.current) {
+        setGenerationMessage("Cola en pausa. Lo ya aprobado se conserva.");
+        return;
+      }
+      const job = jobs[index]!;
+      const scene = viewRef.current.scenes.find((item) => item.id === job.sceneId);
+      if (!scene) continue;
+      const blocked = sceneBlocked?.(scene) || storyboardJobBlocked(viewRef.current.scenes, job);
+      if (blocked) {
+        setGenerationMessage(blocked);
+        return;
+      }
+      const frame = job.controlIndex != null ? scene.frames.controls?.[job.controlIndex] : scene.frames[job.role];
+      if (frame?.status === "approved") continue;
+      setGenerationMessage(`Storyboard ${index + 1}/${jobs.length}`);
+      const delivered = await generateImageInCine(frameSession(scene, job.role, "generate", { controlIndex: job.controlIndex }), `frame:${scene.id}:${job.role}:${job.controlIndex ?? "main"}`);
+      if (!delivered) {
+        setGenerationMessage("La generación se ha detenido. No se reintenta.");
+        return;
+      }
+    }
+    setGenerationMessage("Storyboard generado. La aprobación sigue siendo del director.");
+  }, [frameSession, generateImageInCine, generatingTarget, sceneBlocked]);
 
   const generatePendingFrames = useCallback(async () => {
     if (generatingTarget) return;
@@ -1999,6 +2039,14 @@ export function CineStudio({
               onApprove={(scene, role) => mutations.commit((draft) => approveCineFrame(draft, scene.id, role))}
               onEdit={(scene, role) => void openFrameImageStudio(scene, role, "edit")}
               onGeneratePending={() => void generatePendingFrames()}
+              onPrepare={() => mutations.commit((draft) => applyStoryboardDirection(draft))}
+              onRunJobs={(jobs) => void runStoryboardJobs(jobs)}
+              onPause={() => { storyboardPauseRef.current = true; }}
+              onCorrect={(scene, role, instruction, controlIndex) => void generateImageInCine(frameSession(scene, role, "edit", { instruction, controlIndex }), `correct:${scene.id}:${role}`)}
+              onToggleReference={(sceneId, entityId) => mutations.commit((draft) => toggleStoryboardReference(draft, sceneId, entityId))}
+              onSaveReference={onSaveApprovedFrame}
+              props={safeData.universe?.props ?? []}
+              reusable={safeData.universe?.reusableReferences ?? []}
             />
           ) : null}
           {cinematicTab === "output" ? (

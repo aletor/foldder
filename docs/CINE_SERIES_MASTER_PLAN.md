@@ -1,6 +1,6 @@
 # Cine Series Studio — plan maestro
 
-Estado: **aprobado con las decisiones del 24 nov 2026**. Fases 1 a 6 implementadas en la rama `cine-series-phase-1`. Fases 7 a 12 sin empezar. La fase extraordinaria CINE UX REDESIGN está implementada sobre el nodo real y espera la prueba personal.
+Estado: **aprobado con las decisiones del 24 nov 2026**. Fases 1 a 7 implementadas en la rama `cine-series-phase-1`. La exportación de storyboard de la fase 11 queda hecha dentro de la fase 7. Fases 8, 9, 10 y 12 sin empezar. La fase extraordinaria CINE UX REDESIGN está implementada sobre el nodo real y espera la prueba personal.
 La Fase 2 añade la elección al crear un nodo, la conversión a serie y la navegación Universo / Capítulos. No añade llamadas de pago. Un proyecto antiguo sigue abriéndose como producción individual.
 
 Cine deja de orbitar un único guion y pasa a poder alojar un universo audiovisual permanente del que salen muchos capítulos. La producción individual que existe hoy se conserva tal cual.
@@ -11,7 +11,7 @@ No es otro generador de vídeo. Es un estudio de producción: identidad aprobada
 
 ## 1. Cómo usar este documento
 
-Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1 a 6 están hechas. La Fase 7 no empieza sola. El rediseño visual ya está en el estudio de serie.
+Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1 a 7 están hechas. La Fase 8 no empieza sola. El rediseño visual ya está en el estudio de serie.
 
 Las decisiones de producto están cerradas en la sección 12.
 
@@ -370,7 +370,11 @@ La visión de pago no está conectada: la ruta de análisis de Cine valora un gu
 
 ### Fase 7 — Continuidad de plano a plano
 
-Cada plano puede guardar estado inicial y final: posición de personajes, estado de objetos, vestuario, expresión, mirada, luz, orientación y acción. Al construir el prompt del plano siguiente, ese estado entra como contexto. Se pueden sumar fotogramas aprobados de otros planos o capítulos, y referencias reutilizables, dentro del tope de 4 imágenes que Cine ya envía. Una imagen nueva de plano no sustituye la ficha maestra.
+Implementada en local. Antes de generar, Cine lee el capítulo entero y propone, sin modelo y sin créditos, los fotogramas de cada plano, la continuidad con el anterior y como máximo cuatro referencias. Un primer plano prioriza el rostro; un plano entero, el cuerpo y el vestuario. Un personaje indispensable no se omite en silencio. El estado del plano anterior entra en el prompt solo cuando la continuidad es directa. Una duda del guion se muestra y no se resuelve inventando una acción.
+
+«Generar storyboard» enseña el número de planos, los fotogramas, las referencias que faltan y el coste estimado. Cada imagen sigue confirmando créditos por la ruta que ya existía. Si una falla, la cola se detiene y no se reintenta. No regenera un fotograma aprobado. Una corrección de un fotograma aprobado se guarda como versión. Si cambia un fotograma, solo se marcan desactualizados los que dependen de él.
+
+La exportación (PDF compacto, PDF de un plano por página y ZIP) sale del navegador y no gasta créditos. No hay animatic, ni segmentos de vídeo, ni análisis visual de pago, ni aprobación automática.
 
 ### Fase 8 — Animatic
 
@@ -390,7 +394,7 @@ Sin síntesis. Se importa audio, se asocia una voz a un personaje y una locució
 
 ### Fase 11 — Exportar el storyboard
 
-Tres salidas en cliente, sin API: PDF compacto (varios planos por página), PDF detallado (un plano por página, con dirección, texto original del guion, locución y minutado) y ZIP de imágenes.
+Hecha junto con la fase 7, porque esa autorización la pedía. Tres salidas en cliente, sin API: PDF compacto (varios planos por página), PDF detallado (un plano por página, con dirección, texto original del guion, locución y minutado) y ZIP de imágenes.
 
 ### Fase 12 — Alcance de la media_list
 
@@ -451,7 +455,7 @@ Aprobadas el 24 nov 2026, con estas modificaciones ya incorporadas al plan:
 
 ## 13. Qué sigue
 
-Las fases 1 a 6 están hechas. La Fase 7 (continuidad de plano a plano) espera autorización expresa. No empieza sola.
+Las fases 1 a 7 están hechas. La Fase 8 (animatic) espera autorización expresa. No empieza sola.
 
 La Fase 6 lee el documento en local y propone el universo. No crea capítulos, no regenera imágenes que ya están en el archivo y no gasta créditos. La visión de un lote de imágenes queda fuera porque la ruta de pago actual no sabe valorar ese lote.
 
@@ -703,8 +707,32 @@ La comprobación del nodo sobre el lienzo autenticado sigue pendiente.
 
 ### Qué sigue
 
-La fase 7 del plan maestro guarda el estado inicial y final de cada plano y lo usa como contexto del plano siguiente. Espera autorización. No está empezada.
+La fase 7 ya prepara el storyboard del capítulo sin un prompt por plano. Conserva el guion, muestra las dudas y no gasta créditos hasta que el director genera una imagen. La exportación del storyboard va en esa misma fase.
 
-La fase 6 ya importa un documento de dirección al universo, en local y sin créditos. No crea capítulos ni sustituye una dirección escrita.
+La fase 8 reproduciría los fotogramas en el orden del capítulo, cada uno durante su duración editorial, con la locución importada si existe. No está empezada.
 
-La fase extraordinaria CINE UX REDESIGN ya está en el estudio de serie. Conserva el motor, la persistencia y las pruebas de las fases 1 a 5. Espera la prueba personal dentro de Foldder.
+La lectura visual de un guion fotografiado sigue sin estar terminada: una imagen o un PDF sin capa de texto se guarda y el usuario pega la transcripción. El lienzo autenticado y la prueba personal del rediseño siguen pendientes.
+
+---
+
+## 15. Estado real de la Fase 7
+
+Implementada. La planificación del storyboard es local y no llama a un modelo. La generación de cada imagen usa la ruta que ya existía, con su confirmación de créditos. No hay ruta de pago nueva.
+
+| Criterio | Estado |
+| --- | --- |
+| Ocho planos del guion original, con duraciones 6, 6, 6, 12, 10, 8, 5 y 7 | Cumplido en prueba con mocks. El storyboard real no se ha generado |
+| Locuciones en gallego y acciones sin reescribir | Cumplido |
+| Xosé permanece en el universo y no entra en este capítulo | Cumplido |
+| Primer plano usa el rostro; plano entero usa el cuerpo | Cumplido |
+| Duda de tres interrogantes frente a seis desvanecimientos, y duda de la taza, visibles y sin solución inventada | Cumplido |
+| Fotograma único, inicio y final, o inicio, control y final según la acción | Cumplido. El plano 4 propone un control |
+| No regenerar un fotograma aprobado; una corrección queda como versión | Cumplido |
+| Un cambio marca desactualizada solo la continuación directa | Cumplido |
+| PDF compacto, PDF por plano y ZIP, sin créditos | Cumplido. Las cajas de imagen quedan vacías hasta que existan fotogramas |
+| Segundo capítulo reutiliza una referencia sin duplicar la identidad maestra | Cumplido |
+| Generar el storyboard real con la API de pago | Pendiente de autorización |
+| Lectura de un guion fotografiado | Pendiente. Sigue exigiendo pegar la transcripción |
+| Lienzo autenticado | Pendiente |
+
+La fase 8, el animatic, no está empezada.

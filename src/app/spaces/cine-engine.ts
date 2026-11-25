@@ -8,6 +8,7 @@ import {
   type CineBackground,
   type CineCameraMovementType,
   type CineCharacter,
+  type CineContinuityMoment,
   type CineMode,
   type CineFrame,
   type CineFrame as Frame,
@@ -1307,6 +1308,34 @@ function visualPriority(scene: CineScene): string {
   return scene.visualNotes || scene.visualSummary || scene.shot.action || firstSentence(scene.sourceText, scene.title);
 }
 
+function describeMoment(moment: CineContinuityMoment | undefined): string {
+  if (!moment) return "";
+  const people = moment.characterPlacements?.map((item) => [item.position, item.gaze, item.expression, item.wardrobe].filter(Boolean).join(", ")).filter(Boolean) ?? [];
+  const props = moment.propPlacements?.map((item) => [item.position, item.state].filter(Boolean).join(" ")).filter(Boolean) ?? [];
+  return [moment.spatialOrientation, moment.lighting, moment.actionState, ...people, ...props].filter(Boolean).join(". ");
+}
+
+function continuityLines(data: CineNodeData, scene: CineScene, role: CineFrame["role"]): string[] {
+  const continuity = scene.continuity;
+  if (!continuity?.link && !continuity?.start && !continuity?.end) return [];
+  const moment = role === "end" ? continuity.end : continuity.start;
+  const lines = ["SHOT CONTINUITY"];
+  if (continuity.link === "direct") {
+    const previous = data.scenes.find((item) => item.order === scene.order - 1);
+    const previousState = describeMoment(previous?.continuity?.end || previous?.continuity?.start);
+    if (previousState) lines.push(`The previous shot ended like this: ${previousState}. Keep only what this shot still states.`);
+  } else if (continuity.link === "scene_change" || continuity.link === "time_jump") {
+    lines.push("This shot does not continue the previous action. Do not carry objects or poses that this shot does not mention.");
+  }
+  const own = describeMoment(moment);
+  if (own) lines.push(role === "end" ? `End state: ${own}` : `Opening state: ${own}`);
+  if (scene.onScreenText?.length || scene.document?.postNotes) {
+    lines.push("Titles, logos, norm names and screen text are post-production. Do not draw letters or logos inside the image.");
+  }
+  lines.push("Do not add story objects this shot does not mention. Do not resolve a script contradiction by changing the action.");
+  return lines;
+}
+
 function emotionalIntent(scene: CineScene): string {
   return [scene.voiceOver, scene.shot.mood, scene.sourceText]
     .filter(Boolean)
@@ -1378,6 +1407,7 @@ export function buildCineFramePrompt(args: {
     background?.isLocked ? line("Locked location elements", background.lockedElements) : null,
     background ? line("Textures", background.textures) : null,
     "",
+    ...continuityLines(args.data, scene, args.frameRole),
     "CONTINUITY RULES",
     "Maintain consistent character identity, location, scale, lighting and tone across frames.",
     "Do not render any written text, subtitles, captions, logos or typography inside the image. On-screen text will be added later as a separate overlay.",

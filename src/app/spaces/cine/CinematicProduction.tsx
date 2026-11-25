@@ -1,15 +1,19 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   CINE_CAMERA_MOVEMENT_LABELS,
   CINE_SHOT_LABELS,
   type CineBackground,
   type CineCharacter,
   type CineFrame,
+  type CineNodeData,
+  type CineProp,
   type CineScene,
 } from "../cine-types";
 import { getEffectiveCineFrameAsset } from "../cine-engine";
+import { planChapterStoryboard, shotReadyForVideo, storyboardCostLabel, storyboardExportShots, storyboardJobs, type StoryboardJob } from "../cine-storyboard";
+import { storyboardPdf, storyboardZip } from "../cine-storyboard-export";
 
 function srcOf(assetId?: string) {
   if (!assetId) return undefined;
@@ -30,6 +34,14 @@ export function CinematicStoryboard({
   onApprove,
   onEdit,
   onGeneratePending,
+  onPrepare,
+  onRunJobs,
+  onPause,
+  onCorrect,
+  onToggleReference,
+  onSaveReference,
+  props = [],
+  reusable = [],
 }: {
   scenes: CineScene[];
   characters: CineCharacter[];
@@ -40,17 +52,59 @@ export function CinematicStoryboard({
   onApprove: (scene: CineScene, role: CineFrame["role"]) => void;
   onEdit: (scene: CineScene, role: CineFrame["role"]) => void;
   onGeneratePending: () => void;
+  onPrepare?: () => void;
+  onRunJobs?: (jobs: StoryboardJob[]) => void;
+  onPause?: () => void;
+  onCorrect?: (scene: CineScene, role: CineFrame["role"], instruction: string, controlIndex?: number) => void;
+  onToggleReference?: (sceneId: string, entityId: string) => void;
+  onSaveReference?: (scene: CineScene, role: CineFrame["role"]) => void;
+  props?: CineProp[];
+  reusable?: NonNullable<CineNodeData["universe"]>["reusableReferences"];
 }) {
   const [density, setDensity] = useState<"2" | "3" | "4" | "compact">("4");
   const [list, setList] = useState(false);
   const [selected, setSelected] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
   const [prompt, setPrompt] = useState(false);
+  const [briefing, setBriefing] = useState(false);
+  const [correction, setCorrection] = useState("");
+  const [frameRole, setFrameRole] = useState<CineFrame["role"]>("single");
+  const [controlIndex, setControlIndex] = useState<number | undefined>(undefined);
+  const plan = useMemo(() => planChapterStoryboard({
+    characters,
+    backgrounds,
+    scenes,
+    universe: { characters: [], locations: [], props, voices: [], lookRefs: [], reusableReferences: reusable },
+  } as unknown as CineNodeData), [backgrounds, characters, props, reusable, scenes]);
   const scene = scenes.find((item) => item.id === selected);
-  const role = scene ? primary(scene) : "single";
-  const frame = scene?.frames[role];
+  const role = scene ? (scene.framesMode === "start_end" ? frameRole === "single" ? "start" : frameRole : "single") : "single";
+  const frame = controlIndex != null ? scene?.frames.controls?.[controlIndex] : scene?.frames[role];
   const image = srcOf(getEffectiveCineFrameAsset(frame));
   const people = scene?.characters.map((id) => characters.find((item) => item.id === id)?.name).filter(Boolean).join(", ") || "—";
   const place = backgrounds.find((item) => item.id === scene?.backgroundId)?.name || "—";
+  const shotPlan = plan.shots.find((item) => item.sceneId === scene?.id);
+  const index = scene ? scenes.findIndex((item) => item.id === scene.id) : -1;
+  const run = (jobs: StoryboardJob[]) => (onRunJobs ? onRunJobs(jobs) : onGeneratePending());
+  const download = async (kind: "compact" | "detailed" | "zip") => {
+    const shots = storyboardExportShots(scenes, { framing: CINE_SHOT_LABELS, camera: CINE_CAMERA_MOVEMENT_LABELS });
+    if (kind === "zip") {
+      const blob = await storyboardZip(shots, []);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "storyboard.zip";
+      link.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
+    const blob = storyboardPdf(shots, kind);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = kind === "compact" ? "storyboard-compacto.pdf" : "storyboard-planos.pdf";
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   if (!scenes.length) {
     return <p className="note">Todavía no hay planos. Interpreta el guion para construir el storyboard.</p>;
@@ -66,7 +120,10 @@ export function CinematicStoryboard({
             <button key={item} type="button" aria-current={density === item ? "page" : undefined} onClick={() => { setDensity(item); setList(false); }}>{item === "compact" ? "Compacta" : item}</button>
           ))}
         </div>
-        <button type="button" className="primary" disabled={Boolean(generatingTarget)} onClick={onGeneratePending}>Generar imágenes pendientes</button>
+        <button type="button" className="ghost" onClick={() => void download("compact")}>PDF</button>
+        <button type="button" className="ghost" onClick={() => void download("detailed")}>PDF plano</button>
+        <button type="button" className="ghost" onClick={() => void download("zip")}>ZIP</button>
+        <button type="button" className="primary" disabled={Boolean(generatingTarget)} onClick={() => { onPrepare?.(); setBriefing(true); }}>Generar storyboard</button>
       </div>
       {message ? <p className="note">{message}</p> : null}
       {list ? (
@@ -84,10 +141,10 @@ export function CinematicStoryboard({
             const shotImage = srcOf(getEffectiveCineFrameAsset(item.frames[shotRole]));
             const endImage = item.framesMode === "start_end" ? srcOf(getEffectiveCineFrameAsset(item.frames.end)) : undefined;
             return (
-              <button type="button" key={item.id} className={scene?.id === item.id ? "frame on" : "frame"} onClick={() => setSelected(item.id)}>
+              <button type="button" key={item.id} className={`frame${scene?.id === item.id ? " on" : ""}${picked.includes(item.id) ? " picked" : ""}`} onClick={() => { setSelected(item.id); setFrameRole(shotRole); }}>
                 {shotImage ? <img src={shotImage} alt="" /> : <span className="missing">Sin fotograma</span>}
                 {endImage ? <span className="note">Final disponible</span> : null}
-                <span className="meta"><b>{item.order}</b><em>{item.durationSeconds ?? item.shot.durationSeconds ?? "—"} s · {item.frames[shotRole]?.imageAssetId ? "Referencia" : "Pendiente"}</em><strong>{item.title}</strong></span>
+                <span className="meta"><b onClick={(event) => { event.stopPropagation(); setPicked((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]); }}>{item.order}</b><em>{item.durationSeconds ?? item.shot.durationSeconds ?? "—"} s · {shotReadyForVideo(item) ? "Listo para vídeo" : item.continuity?.doubts?.length ? "Duda" : item.frames[shotRole]?.imageAssetId ? "Referencia" : "Pendiente"}</em><strong>{item.title}</strong></span>
               </button>
             );
           })}
@@ -95,9 +152,20 @@ export function CinematicStoryboard({
       )}
       {scene ? (
         <aside className="inspector" style={{ position: "fixed", top: 50, right: 0, bottom: 0, zIndex: 2 }}>
+          <div className="row">
+            <button type="button" className="ghost" disabled={index <= 0} onClick={() => { const next = scenes[index - 1]; if (next) { setSelected(next.id); setFrameRole(primary(next)); } }}>Anterior</button>
+            <button type="button" className="ghost" disabled={index < 0 || index >= scenes.length - 1} onClick={() => { const next = scenes[index + 1]; if (next) { setSelected(next.id); setFrameRole(primary(next)); } }}>Siguiente</button>
+          </div>
           <h2>Plano {scene.order}</h2>
           {image ? <img src={image} alt="" style={{ width: "100%", aspectRatio: "16/9", objectFit: "contain", background: "#000" }} /> : <p className="note">Sin fotograma</p>}
-          {scene.framesMode === "start_end" ? <p className="note">Fotograma inicial y final identificados.</p> : null}
+          <div className="thumbs">
+            {(scene.framesMode === "start_end" ? (["start", "end"] as const) : (["single"] as const)).map((item) => (
+              <figure key={item}><button type="button" onClick={() => { setFrameRole(item); setControlIndex(undefined); }}>{srcOf(getEffectiveCineFrameAsset(scene.frames[item])) ? <img src={srcOf(getEffectiveCineFrameAsset(scene.frames[item]))} alt="" /> : <span className="missing">{item === "start" ? "Inicio" : item === "end" ? "Final" : "Fotograma"}</span>}</button><figcaption>{item === "start" ? "Inicio" : item === "end" ? "Final" : "Fotograma"}{scene.frames[item]?.outdated ? " · desactualizado" : ""}</figcaption></figure>
+            ))}
+            {scene.frames.controls?.map((item, controlIndex) => (
+              <figure key={item.id}><button type="button" onClick={() => { setFrameRole("single"); setControlIndex(controlIndex); }}>{srcOf(getEffectiveCineFrameAsset(item)) ? <img src={srcOf(getEffectiveCineFrameAsset(item))} alt="" /> : <span className="missing">Control {controlIndex + 1}</span>}</button><figcaption>Control {controlIndex + 1}{item.outdated ? " · desactualizado" : ""}</figcaption></figure>
+            ))}
+          </div>
           <dl>
             <div><dt>Acción</dt><dd>{scene.shot.action || scene.visualSummary || "—"}</dd></div>
             <div><dt>Encuadre</dt><dd>{CINE_SHOT_LABELS[scene.shot.shotType]}</dd></div>
@@ -105,15 +173,48 @@ export function CinematicStoryboard({
             <div><dt>Personajes</dt><dd>{people}</dd></div>
             <div><dt>Localización</dt><dd>{place}</dd></div>
             <div><dt>Locución</dt><dd>{scene.voiceOver || "—"}</dd></div>
+            <div><dt>Continuidad</dt><dd>{scene.continuity?.link === "direct" ? "Sigue al plano anterior" : scene.continuity?.link === "scene_change" ? "Otro espacio" : scene.continuity?.link === "time_jump" ? "Salto temporal" : "Nueva acción"}</dd></div>
           </dl>
+          {shotPlan?.doubts.map((doubt) => <p key={doubt} className="note">{doubt}</p>)}
+          {shotPlan?.checks.map((check) => <p key={check} className="note">{check}</p>)}
+          {shotPlan?.proposal ? <p className="note">{shotPlan.proposal}</p> : null}
+          {scene.referencePlan?.map((pick) => (
+            <p key={pick.entityId} className="note">{pick.label} · {pick.reason}{pick.required ? " · imprescindible" : ""}{pick.included ? "" : " · fuera"} {!pick.required && onToggleReference ? <button type="button" className="text-btn" onClick={() => onToggleReference(scene.id, pick.entityId)}>{pick.included ? "Quitar" : "Usar"}</button> : null}</p>
+          ))}
           <button type="button" className="primary" disabled={Boolean(generatingTarget)} onClick={() => image ? onApprove(scene, role) : onGenerate(scene, role)}>
             {generatingTarget ? "Generando" : image ? "Aprobar fotograma" : "Generar fotograma"}
           </button>
           {image ? <button type="button" className="ghost" onClick={() => onGenerate(scene, role)}>Regenerar</button> : null}
           {image ? <button type="button" className="ghost" onClick={() => onEdit(scene, role)}>Editar</button> : null}
+          {image && onSaveReference ? <button type="button" className="ghost" onClick={() => onSaveReference(scene, role)}>Guardar referencia</button> : null}
+          {image && onCorrect ? (
+            <label className="block">Corregir
+              <input aria-label="Corrección del fotograma" value={correction} onChange={(event) => setCorrection(event.target.value)} placeholder="Mantén el rostro y cambia el encuadre" style={{ width: "100%", background: "transparent", border: 0, borderBottom: "1px solid #252525" }} />
+            </label>
+          ) : null}
+          {image && onCorrect ? <button type="button" className="ghost" disabled={!correction.trim() || Boolean(generatingTarget)} onClick={() => { onCorrect(scene, role, correction.trim(), controlIndex); setCorrection(""); }}>Aplicar corrección</button> : null}
           <button type="button" className="fold" aria-expanded={prompt} onClick={() => setPrompt((value) => !value)}>Prompt y parámetros</button>
           {prompt ? <p className="note">{frame?.prompt || "El prompt se prepara al generar."}</p> : null}
         </aside>
+      ) : null}
+      {briefing ? (
+        <div className="dialog" role="dialog" aria-label="Generar storyboard">
+          <article>
+            <h2>Generar storyboard</h2>
+            <p className="note">{scenes.length} planos · {storyboardCostLabel(plan.frameCount)}</p>
+            <p className="note">{plan.missingReferences.length ? plan.missingReferences[0] : "Las identidades con imagen entran como referencia. No se omiten en silencio."}</p>
+            {plan.doubts[0] ? <p className="note">{plan.doubts[0]}</p> : null}
+            <p className="note">La revisión de rostros y textura no se lanza sola y no aprueba ningún fotograma.</p>
+            <div className="row">
+              <button type="button" className="ghost" onClick={() => setBriefing(false)}>Cerrar</button>
+              {generatingTarget ? <button type="button" className="ghost" onClick={onPause}>Pausar</button> : null}
+              <button type="button" className="ghost" disabled={!scene} onClick={() => { if (!scene) return; setBriefing(false); run(storyboardJobs(scenes, { kind: "frame", sceneId: scene.id, role })); }}>Este fotograma</button>
+              <button type="button" className="ghost" disabled={!scene} onClick={() => { if (!scene) return; setBriefing(false); run(storyboardJobs(scenes, { kind: "shot", sceneId: scene.id })); }}>Este plano</button>
+              <button type="button" className="ghost" disabled={!picked.length} onClick={() => { setBriefing(false); run(storyboardJobs(scenes, { kind: "selection", sceneIds: picked })); }}>Selección</button>
+              <button type="button" className="primary" onClick={() => { setBriefing(false); run(storyboardJobs(scenes, { kind: "pending" })); }}>Pendientes</button>
+            </div>
+          </article>
+        </div>
       ) : null}
     </div>
   );

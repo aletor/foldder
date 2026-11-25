@@ -102,6 +102,7 @@
 .cine-ux .board.d-4 { grid-template-columns: repeat(4, 1fr); }
 .cine-ux .board.d-compact { grid-template-columns: repeat(6, 1fr); }
 .cine-ux .frame img, .cine-ux .frame .missing { width: 100%; aspect-ratio: 16/9; object-fit: contain; background: #000; }
+.cine-ux .frame.picked { outline: 1px solid #DE323F; outline-offset: 2px; }
 .cine-ux .missing { display: grid; place-items: center; color: var(--muted); background: #111; outline: 1px solid var(--line); font-size: 13px; }
 .cine-ux .frame .meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; padding: 6px 0 4px; font-size: 12px; color: var(--muted); }
 .cine-ux .frame .meta strong { grid-column: 1 / -1; color: var(--text); font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

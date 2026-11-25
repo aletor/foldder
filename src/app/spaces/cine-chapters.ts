@@ -1,4 +1,5 @@
 import { libraryMaster } from "./cine-library";
+import { markStoryboardStale } from "./cine-storyboard";
 import {
   makeCineId,
   type CineAnalysisResult,
@@ -366,7 +367,6 @@ export function projectChapterStudio(data: CineNodeData, chapterId: string): Cin
     productionMode: "single",
     productionChoice: undefined,
     chapters: undefined,
-    universe: undefined,
     seriesTitle: undefined,
     activeChapterId: undefined,
     manualScript: chapter.script.text,
@@ -377,6 +377,7 @@ export function projectChapterStudio(data: CineNodeData, chapterId: string): Cin
     scenes: chapter.scenes,
     selectedSceneId: chapter.scenes[0]?.id,
     status: chapter.status,
+    universe: data.universe,
     continuity: data.universe?.continuity ?? data.continuity,
   };
 }
@@ -414,6 +415,7 @@ export type OriginFrameDelivery = {
   mode: "generate" | "edit";
   prompt?: string;
   negativePrompt?: string;
+  controlIndex?: number;
 };
 
 export type OriginVideoDelivery = {
@@ -445,55 +447,79 @@ function assetVersion(assetId: string, s3Key?: string, note?: string): CineAsset
   return { id: makeCineId("cine_version"), assetId, s3Key, source: "generate", note, createdAt: new Date().toISOString() };
 }
 
+function placeFrame(scene: CineScene, delivery: OriginFrameDelivery, frame: CineFrame | undefined, write: (next: CineFrame) => CineScene): CineScene {
+  const current = frame?.imageAssetId || undefined;
+  const baseline = delivery.baselineAssetId || undefined;
+  const diverged = Boolean(delivery.baselineKnown) && current !== baseline;
+  if (frame?.status === "approved" && delivery.mode === "edit" && frame) {
+    return write({ ...frame, versions: [...(frame.versions ?? []), assetVersion(delivery.assetId, delivery.s3Key, "corrección")] });
+  }
+  if (diverged) {
+    if (!frame) return scene;
+    return write({ ...frame, versions: [...(frame.versions ?? []), assetVersion(delivery.assetId, delivery.s3Key, "alternativa")] });
+  }
+  const existing = frame ?? {
+    id: makeCineId("cine_frame"),
+    role: delivery.role,
+    prompt: delivery.prompt || "",
+    negativePrompt: delivery.negativePrompt,
+    status: "draft" as const,
+  };
+  const frameChanged = Boolean(existing.imageAssetId && existing.imageAssetId !== delivery.assetId);
+  const remembered = frameChanged && existing.imageAssetId ? assetVersion(existing.imageAssetId, existing.imageS3Key) : undefined;
+  return write({
+    ...existing,
+    prompt: delivery.prompt || existing.prompt,
+    negativePrompt: delivery.negativePrompt || existing.negativePrompt,
+    imageAssetId: delivery.mode === "generate" ? delivery.assetId : existing.imageAssetId,
+    imageS3Key: delivery.mode === "generate" ? delivery.s3Key : existing.imageS3Key,
+    editedImageAssetId: delivery.mode === "edit" ? delivery.assetId : existing.editedImageAssetId,
+    editedImageS3Key: delivery.mode === "edit" ? delivery.s3Key : existing.editedImageS3Key,
+    approvedImageAssetId: existing.approvedImageAssetId,
+    approvedImageS3Key: existing.approvedImageS3Key,
+    status: existing.status === "approved" && frameChanged ? "generated" : delivery.mode === "edit" ? "edited" : "generated",
+    outdated: false,
+    versions: remembered ? [...(existing.versions ?? []), remembered] : existing.versions,
+  });
+}
+
 export function deliverOriginFrame(data: CineNodeData, delivery: OriginFrameDelivery): CineNodeData {
-  return patchOriginScene(data, delivery.chapterId, delivery.sceneId, (scene) => {
+  const placed = patchOriginScene(data, delivery.chapterId, delivery.sceneId, (scene) => {
+    if (delivery.controlIndex != null) {
+      const controls = [...(scene.frames.controls ?? [])];
+      const frame = controls[delivery.controlIndex];
+      return placeFrame(scene, delivery, frame, (next) => {
+        controls[delivery.controlIndex!] = next;
+        return { ...scene, frames: { ...scene.frames, controls }, videoOutdated: Boolean(scene.video?.videoAssetId) || scene.videoOutdated };
+      });
+    }
     const frame = scene.frames[delivery.role];
-    const current = frame?.imageAssetId || undefined;
-    const baseline = delivery.baselineAssetId || undefined;
-    const diverged = Boolean(delivery.baselineKnown) && current !== baseline;
-    if (diverged) {
-      if (!frame) return scene;
+    const before = frame?.imageAssetId;
+    return placeFrame(scene, delivery, frame, (next) => {
+      const frameChanged = Boolean(before && before !== next.imageAssetId);
       return {
         ...scene,
-        frames: {
-          ...scene.frames,
-          [delivery.role]: { ...frame, versions: [...(frame.versions ?? []), assetVersion(delivery.assetId, delivery.s3Key, "alternativa")] },
-        },
+        frames: { ...scene.frames, [delivery.role]: next },
+        status: delivery.role === "single" ? "frame_generated" : scene.status,
+        video: scene.video,
+        videoOutdated: frameChanged && scene.video?.videoAssetId ? true : scene.videoOutdated,
+        approvals: frameChanged
+          ? { ...scene.approvals, frames: "pending", video: scene.video?.videoAssetId ? "pending" : scene.approvals?.video }
+          : scene.approvals,
       };
-    }
-    const existing = frame ?? {
-      id: makeCineId("cine_frame"),
-      role: delivery.role,
-      prompt: delivery.prompt || "",
-      negativePrompt: delivery.negativePrompt,
-      status: "draft" as const,
-    };
-    const frameChanged = Boolean(existing.imageAssetId && existing.imageAssetId !== delivery.assetId);
-    const remembered = frameChanged && existing.imageAssetId ? assetVersion(existing.imageAssetId, existing.imageS3Key) : undefined;
-    const nextFrame: CineFrame = {
-      ...existing,
-      prompt: delivery.prompt || existing.prompt,
-      negativePrompt: delivery.negativePrompt || existing.negativePrompt,
-      imageAssetId: delivery.mode === "generate" ? delivery.assetId : existing.imageAssetId,
-      imageS3Key: delivery.mode === "generate" ? delivery.s3Key : existing.imageS3Key,
-      editedImageAssetId: delivery.mode === "edit" ? delivery.assetId : existing.editedImageAssetId,
-      editedImageS3Key: delivery.mode === "edit" ? delivery.s3Key : existing.editedImageS3Key,
-      approvedImageAssetId: existing.approvedImageAssetId,
-      approvedImageS3Key: existing.approvedImageS3Key,
-      status: existing.status === "approved" && frameChanged ? "generated" : delivery.mode === "edit" ? "edited" : "generated",
-      versions: remembered ? [...(existing.versions ?? []), remembered] : existing.versions,
-    };
-    return {
-      ...scene,
-      frames: { ...scene.frames, [delivery.role]: nextFrame },
-      status: delivery.role === "single" ? "frame_generated" : scene.status,
-      video: scene.video,
-      videoOutdated: frameChanged && scene.video?.videoAssetId ? true : scene.videoOutdated,
-      approvals: frameChanged
-        ? { ...scene.approvals, frames: "pending", video: scene.video?.videoAssetId ? "pending" : scene.approvals?.video }
-        : scene.approvals,
-    };
+    });
   });
+  const activeChanged = findDeliveredFrame(placed, delivery);
+  return activeChanged ? markStoryboardStale(placed, delivery.chapterId, delivery.sceneId, { role: delivery.role, controlIndex: delivery.controlIndex }) : placed;
+}
+
+function findDeliveredFrame(data: CineNodeData, delivery: OriginFrameDelivery): boolean {
+  const scenes = delivery.chapterId
+    ? data.chapters?.find((chapter) => chapter.id === delivery.chapterId)?.scenes ?? []
+    : data.scenes;
+  const scene = scenes.find((item) => item.id === delivery.sceneId);
+  const frame = delivery.controlIndex != null ? scene?.frames.controls?.[delivery.controlIndex] : scene?.frames[delivery.role];
+  return frame?.imageAssetId === delivery.assetId || frame?.editedImageAssetId === delivery.assetId;
 }
 
 export function deliverOriginVideo(data: CineNodeData, delivery: OriginVideoDelivery): CineNodeData {
