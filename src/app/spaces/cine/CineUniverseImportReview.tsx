@@ -2,7 +2,8 @@
 
 import React, { useState } from "react";
 import type { CineNodeData, CineUniverseImportItem, CineUniverseImportKind, CineUniverseImportProposal } from "../cine-types";
-import { acceptUniverseDirection, applyUniverseImport, updateUniverseImportItem } from "../cine-universe-import";
+import { acceptUniverseDirection, applyUniverseImport, updateUniverseImportItem, type UniverseExtractImage } from "../cine-universe-import";
+import { selectUniverseVisionImages, universeVisionCostLabel } from "../cine-universe-vision";
 
 const GROUPS: Array<{ kind: CineUniverseImportKind | "reference"; title: string }> = [
   { kind: "character", title: "Personajes" },
@@ -19,25 +20,42 @@ function pending(data: CineNodeData): CineUniverseImportProposal | undefined {
   return data.universe?.importProposals?.find((proposal) => proposal.status === "pending_review");
 }
 
-export function CineUniverseImportReview({ data, onChange }: { data: CineNodeData; onChange: (next: CineNodeData) => void }) {
+export function CineUniverseImportReview({
+  data,
+  onChange,
+  onAnalyze,
+  analyzing = false,
+  message = "",
+}: {
+  data: CineNodeData;
+  onChange: (next: CineNodeData) => void;
+  onAnalyze?: () => Promise<void>;
+  analyzing?: boolean;
+  message?: string;
+}) {
   const proposal = pending(data);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [briefing, setBriefing] = useState(false);
   if (!proposal) return <p className="note">No hay una propuesta pendiente. Adjunta un documento desde el resumen.</p>;
   const selected = proposal.items.find((item) => item.id === selectedId) ?? null;
   const included = proposal.items.filter((item) => item.accepted !== false && item.disposition !== "discard");
+  const visionImages = selectUniverseVisionImages(imagesOf(proposal.items));
+  const intelligent = proposal.analysis === "intelligent";
 
   return (
     <div data-cine-universe-import>
       <div className="head">
         <div>
           <h1>Universo propuesto</h1>
-          <p className="note">{proposal.sourceName} · {included.length} recursos listos · la lectura local no gasta créditos</p>
+          <p className="note">{proposal.sourceName} · {included.length} recursos listos · {intelligent ? "propuesta visual, todavía sin incorporar" : "importación básica, sin créditos"}</p>
         </div>
         <div className="row">
+          {onAnalyze ? <button type="button" className="ghost" disabled={analyzing || !visionImages.length} onClick={() => setBriefing(true)}>{intelligent ? "Volver a analizar" : "Importación inteligente"}</button> : null}
           <button type="button" className="ghost" onClick={() => onChange(applyUniverseImport(rejectAll(data, proposal.id), proposal.id))}>Descartar</button>
           <button type="button" className="primary" onClick={() => onChange(applyUniverseImport(data, proposal.id))}>Incorporar seleccionados</button>
         </div>
       </div>
+      {message ? <p className="note">{message}</p> : null}
       {proposal.directionNote ? <p className="note">{proposal.directionNote}</p> : null}
       {proposal.directionPrompt ? (
         <button type="button" className="ghost" onClick={() => onChange(acceptUniverseDirection(data, proposal.id, !proposal.directionAccepted))}>
@@ -46,6 +64,12 @@ export function CineUniverseImportReview({ data, onChange }: { data: CineNodeDat
       ) : null}
       <div style={{ display: "flex", gap: 16, alignItems: "flex-start" }}>
         <div style={{ flex: 1, minWidth: 0 }}>
+          {proposal.directionPrompt ? (
+            <section>
+              <h2>Dirección artística</h2>
+              <p className="note">{proposal.directionPrompt}</p>
+            </section>
+          ) : null}
           {GROUPS.map((group) => {
             const items = proposal.items.filter((item) => group.kind === "reference" ? isReference(item.kind) : item.kind === group.kind);
             if (!items.length) return null;
@@ -53,17 +77,30 @@ export function CineUniverseImportReview({ data, onChange }: { data: CineNodeDat
               <section key={group.title}>
                 <h2>{group.title}</h2>
                 <div className={group.kind === "character" ? "cast" : group.kind === "location" ? "places" : "props"}>
-                  {items.map((item) => (
-                    <button
-                      type="button"
-                      key={item.id}
-                      className={item.kind === "character" ? `portrait${selectedId === item.id ? " on" : ""}` : item.kind === "prop" ? `prop${selectedId === item.id ? " on" : ""}` : `tile${selectedId === item.id ? " on" : ""}`}
-                      onClick={() => setSelectedId(item.id)}
-                    >
-                      {item.assetId ? <img src={item.assetId} alt="" /> : <span className="bare-face">Sin imagen</span>}
-                      <span><strong>{item.name}</strong><em>{item.accepted === false || item.disposition === "discard" ? "Fuera" : item.disposition === "complement" ? "Vista" : "Nuevo"}</em></span>
-                    </button>
-                  ))}
+                  {rootsOf(items).map((item) => {
+                    const views = items.filter((entry) => entry.id !== item.id && entry.disposition === "complement" && (entry.groupId === item.groupId || entry.matchId === item.id || entry.matchId === item.groupId));
+                    return (
+                      <div key={item.id}>
+                        <button
+                          type="button"
+                          className={item.kind === "character" ? `portrait${selectedId === item.id ? " on" : ""}` : item.kind === "prop" ? `prop${selectedId === item.id ? " on" : ""}` : `tile${selectedId === item.id ? " on" : ""}`}
+                          onClick={() => setSelectedId(item.id)}
+                        >
+                          {item.assetId ? <img src={item.assetId} alt="" /> : <span className="bare-face">Sin imagen</span>}
+                          <span><strong>{item.name}</strong><em>{itemLabel(item)}</em></span>
+                        </button>
+                        {views.length ? (
+                          <div className="row">
+                            {views.map((view) => (
+                              <button type="button" key={view.id} className="ghost" onClick={() => setSelectedId(view.id)}>
+                                {view.assetId ? <img src={view.assetId} alt="" style={{ width: 42, height: 56, objectFit: "cover" }} /> : view.view || "Vista"}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             );
@@ -71,6 +108,19 @@ export function CineUniverseImportReview({ data, onChange }: { data: CineNodeDat
         </div>
         {selected ? <Inspector data={data} proposal={proposal} item={selected} onChange={onChange} /> : null}
       </div>
+      {briefing ? (
+        <div className="dialog" role="dialog" aria-label="Importación inteligente">
+          <article>
+            <h2>Importación inteligente</h2>
+            <p className="note">{universeVisionCostLabel(visionImages.length)}</p>
+            <p className="note">{intelligent ? "Es otra llamada de pago." : "Adjuntar el documento no ha consumido créditos."} La lectura básica se conserva si cancelas.</p>
+            <div className="row">
+              <button type="button" className="ghost" onClick={() => setBriefing(false)}>Cancelar</button>
+              <button type="button" className="primary" disabled={analyzing || !onAnalyze} onClick={() => { setBriefing(false); void onAnalyze?.(); }}>Confirmar análisis</button>
+            </div>
+          </article>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -94,7 +144,7 @@ function Inspector({
     <aside className="inspector">
       <h2>{item.name}</h2>
       {item.assetId ? <img src={item.assetId} alt="" style={{ width: "100%", aspectRatio: "3/4", objectFit: "cover" }} /> : null}
-      <p className="note">{item.provenance?.document}{item.provenance?.page ? ` · página ${item.provenance.page}` : ""} · {item.confidence === "explicit" ? "Nombre escrito" : item.confidence === "proposal" ? "Pendiente de asignar" : "Lectura de la página"}</p>
+      <p className="note">{item.provenance?.document}{item.provenance?.page ? ` · página ${item.provenance.page}` : ""} · {item.review ? "Pendiente de revisión" : item.confidence === "explicit" ? "Nombre escrito" : item.confidence === "proposal" ? "Pendiente de asignar" : "Lectura de la página"}{item.relation === "master_proposal" ? " · no sustituye la maestra" : ""}</p>
       <label className="block">Nombre
         <input aria-label="Nombre del recurso" value={item.name} onChange={(event) => patch({ name: event.target.value })} style={{ width: "100%", background: "transparent", border: 0, borderBottom: "1px solid #252525" }} />
       </label>
@@ -123,6 +173,59 @@ function candidateTargets(data: CineNodeData, proposal: CineUniverseImportPropos
     .filter((item) => item.kind === kind && item.disposition === "new" && item.groupId)
     .map((item) => ({ id: item.groupId || item.id, name: item.name }));
   return [...existing, ...proposed];
+}
+
+function imagesOf(items: CineUniverseImportItem[]): UniverseExtractImage[] {
+  return items.flatMap((item) => {
+    if (!item.assetId?.startsWith("data:image") || item.provenance?.image == null) return [];
+    return [{
+      page: item.provenance.page ?? item.page ?? 1,
+      index: item.provenance.image,
+      x: item.provenance.x ?? 0,
+      y: item.provenance.y ?? 0,
+      w: item.provenance.w ?? 1,
+      h: item.provenance.h ?? 1,
+      width: 1,
+      height: 1,
+      assetId: item.assetId,
+    }];
+  });
+}
+
+function rootsOf(items: CineUniverseImportItem[]): CineUniverseImportItem[] {
+  const shown = new Set<string>();
+  const roots: CineUniverseImportItem[] = [];
+  for (const item of items) {
+    if (item.disposition === "complement") continue;
+    roots.push(item);
+    shown.add(item.id);
+    if (item.groupId) shown.add(item.groupId);
+  }
+  for (const item of items) {
+    if (item.disposition !== "complement") continue;
+    const key = item.groupId || item.matchId || item.id;
+    if ([item.groupId, item.matchId, key].some((id) => id && shown.has(id))) continue;
+    roots.push(item);
+    shown.add(key);
+  }
+  return roots;
+}
+
+function itemLabel(item: CineUniverseImportItem): string {
+  const state = item.accepted === false || item.disposition === "discard"
+    ? "Fuera"
+    : item.relation === "duplicate"
+      ? "Duplicada"
+      : item.relation === "wardrobe"
+        ? "Vestuario"
+        : item.relation === "master_proposal"
+          ? "Maestra propuesta"
+          : item.disposition === "complement"
+            ? "Vista"
+            : "Nuevo";
+  const place = item.setting === "exterior" ? "Exterior" : item.setting === "interior" ? "Interior" : "";
+  const review = item.review ? "Revisar" : "";
+  return [place, state, review].filter(Boolean).join(" · ");
 }
 
 function rejectAll(data: CineNodeData, proposalId: string): CineNodeData {

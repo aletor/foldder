@@ -349,7 +349,16 @@ export type CineUniverseImportItem = {
   parentId?: string;
   /** explicit = está escrito junto a la imagen. visual = se deduce de la página. proposal = el usuario aún puede corregirlo. */
   confidence?: "explicit" | "visual" | "proposal";
-  provenance?: { document?: string; page?: number; image?: number };
+  /** Cómo se relaciona con una ficha ya existente. No cambia la imagen maestra. */
+  relation?: "duplicate" | "complement" | "wardrobe" | "other" | "master_proposal";
+  /** Vista observada. Sirve para clasificar la referencia, no para generar otra imagen. */
+  view?: string;
+  setting?: "interior" | "exterior";
+  appearance?: string;
+  wardrobe?: string;
+  /** La asociación no es bastante fiable y espera al director. */
+  review?: boolean;
+  provenance?: { document?: string; page?: number; image?: number; x?: number; y?: number; w?: number; h?: number };
 };
 
 export type CineUniverseImportProposal = {
@@ -363,6 +372,9 @@ export type CineUniverseImportProposal = {
   directionPrompt?: string;
   directionNote?: string;
   directionAccepted?: boolean;
+  /** basic = lectura local sin créditos. intelligent = propuesta de visión, todavía sin incorporar. */
+  analysis?: "basic" | "intelligent";
+  pageNotes?: Array<{ page: number; text: string }>;
 };
 
 export type CineUniverse = {
@@ -1452,11 +1464,21 @@ function normalizeImportProposals(raw: unknown): CineUniverseImportProposal[] | 
         ...(asString(proposal.groupId) ? { groupId: asString(proposal.groupId) } : {}),
         ...(asString(proposal.parentId) ? { parentId: asString(proposal.parentId) } : {}),
         ...(confidence === "explicit" || confidence === "visual" || confidence === "proposal" ? { confidence } : {}),
+        ...(asString(proposal.relation) === "duplicate" || asString(proposal.relation) === "complement" || asString(proposal.relation) === "wardrobe" || asString(proposal.relation) === "other" || asString(proposal.relation) === "master_proposal" ? { relation: asString(proposal.relation) as CineUniverseImportItem["relation"] } : {}),
+        ...(asString(proposal.view) ? { view: asString(proposal.view) } : {}),
+        ...(asString(proposal.setting) === "interior" || asString(proposal.setting) === "exterior" ? { setting: asString(proposal.setting) as CineUniverseImportItem["setting"] } : {}),
+        ...(asString(proposal.appearance) ? { appearance: asString(proposal.appearance) } : {}),
+        ...(asString(proposal.wardrobe) ? { wardrobe: asString(proposal.wardrobe) } : {}),
+        ...(proposal.review === true ? { review: true } : {}),
         ...(Object.keys(provenance).length ? {
           provenance: {
             document: asString(provenance.document) || undefined,
             page: typeof provenance.page === "number" ? provenance.page : undefined,
             image: typeof provenance.image === "number" ? provenance.image : undefined,
+            x: typeof provenance.x === "number" ? provenance.x : undefined,
+            y: typeof provenance.y === "number" ? provenance.y : undefined,
+            w: typeof provenance.w === "number" ? provenance.w : undefined,
+            h: typeof provenance.h === "number" ? provenance.h : undefined,
           },
         } : {}),
       }];
@@ -1471,6 +1493,14 @@ function normalizeImportProposals(raw: unknown): CineUniverseImportProposal[] | 
       ...(asString(row.directionPrompt) ? { directionPrompt: asString(row.directionPrompt) } : {}),
       ...(asString(row.directionNote) ? { directionNote: asString(row.directionNote) } : {}),
       ...(typeof row.directionAccepted === "boolean" ? { directionAccepted: row.directionAccepted } : {}),
+      ...(asString(row.analysis) === "basic" || asString(row.analysis) === "intelligent" ? { analysis: asString(row.analysis) as CineUniverseImportProposal["analysis"] } : {}),
+      ...(Array.isArray(row.pageNotes) ? {
+        pageNotes: row.pageNotes.flatMap((entry) => {
+          const note = asRecord(entry);
+          const text = asString(note.text);
+          return typeof note.page === "number" && text ? [{ page: note.page, text }] : [];
+        }),
+      } : {}),
     };
   });
 }

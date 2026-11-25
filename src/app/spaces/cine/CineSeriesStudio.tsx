@@ -25,7 +25,8 @@ import { CineLibraryBoard } from "./CineLibraryBoard";
 import { CineUniverseDirection } from "./CineUniverseDirection";
 import { CineUniverseImportReview } from "./CineUniverseImportReview";
 import { readUniverseFiles } from "./cine-universe-files";
-import { proposeUniverseImport } from "../cine-universe-import";
+import { proposeUniverseImport, type UniverseExtractImage } from "../cine-universe-import";
+import { applyUniverseVision, universeVisionBody, UNIVERSE_VISION_ROUTE } from "../cine-universe-vision";
 
 type Screen = "home" | "direction" | "characters" | "locations" | "props" | "voices" | "references" | "chapter" | "import";
 type ChapterSurface = "script" | "storyboard" | "video";
@@ -84,6 +85,7 @@ export function CineSeriesStudio({
   const [revertOpen, setRevertOpen] = useState(false);
   const [importError, setImportError] = useState("");
   const [readingImport, setReadingImport] = useState(false);
+  const [analyzingVision, setAnalyzingVision] = useState(false);
   const universeFileRef = useRef<HTMLInputElement>(null);
   const reversible = canRevertCineSeries(data);
   const cover = srcOf(libraryMaster(data.universe?.locations[0] ?? { references: [] }).assetId)
@@ -131,6 +133,41 @@ export function CineSeriesStudio({
     } finally {
       setReadingImport(false);
       if (universeFileRef.current) universeFileRef.current.value = "";
+    }
+  };
+  const analyzeUniverse = async () => {
+    if (analyzingVision) return;
+    const proposal = data.universe?.importProposals?.find((item) => item.status === "pending_review");
+    if (!proposal) return;
+    const images: UniverseExtractImage[] = proposal.items.flatMap((item) => {
+      if (!item.assetId?.startsWith("data:image") || item.provenance?.image == null) return [];
+      return [{
+        page: item.provenance.page ?? item.page ?? 1,
+        index: item.provenance.image,
+        x: item.provenance.x ?? 0,
+        y: item.provenance.y ?? 0,
+        w: item.provenance.w ?? 1,
+        h: item.provenance.h ?? 1,
+        width: 1,
+        height: 1,
+        assetId: item.assetId,
+      }];
+    });
+    setAnalyzingVision(true);
+    setImportError("");
+    try {
+      const response = await fetch(UNIVERSE_VISION_ROUTE, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(universeVisionBody(data, images, proposal.pageNotes ?? [])),
+      });
+      const payload = await response.json().catch(() => ({})) as { error?: string; reading?: unknown };
+      if (!response.ok) throw new Error(payload.error || "El análisis se ha detenido. No se reintenta.");
+      onChange(applyUniverseVision(data, proposal.id, payload.reading));
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "El análisis se ha detenido. No se reintenta.");
+    } finally {
+      setAnalyzingVision(false);
     }
   };
 
@@ -264,7 +301,7 @@ export function CineSeriesStudio({
             </>
           ) : null}
           {screen === "chapter" && !active ? <p className="note">Todavía no hay capítulos.</p> : null}
-          {screen === "import" ? <CineUniverseImportReview data={data} onChange={onChange} /> : null}
+          {screen === "import" ? <CineUniverseImportReview data={data} onChange={onChange} onAnalyze={analyzeUniverse} analyzing={analyzingVision} message={importError} /> : null}
         </main>
       </div>
       <input ref={universeFileRef} className="is-hidden" type="file" multiple accept="application/pdf,.pdf,.docx,image/*" aria-label="Importar universo" onChange={(event) => void readUniverseFile(event.target.files)} />

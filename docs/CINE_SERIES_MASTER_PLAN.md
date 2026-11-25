@@ -1,6 +1,6 @@
 # Cine Series Studio — plan maestro
 
-Estado: **aprobado con las decisiones del 24 nov 2026**. Fases 1 a 7 implementadas en la rama `cine-series-phase-1`. La exportación de storyboard de la fase 11 queda hecha dentro de la fase 7. Fases 8, 9, 10 y 12 sin empezar. La fase extraordinaria CINE UX REDESIGN está implementada sobre el nodo real y espera la prueba personal.
+Estado: **aprobado con las decisiones del 24 nov 2026**. Fases 1 a 7 y la fase 6B implementadas en la rama `cine-series-phase-1`. La exportación de storyboard de la fase 11 queda hecha dentro de la fase 7. Fases 8, 9, 10 y 12 sin empezar. La fase extraordinaria CINE UX REDESIGN está implementada sobre el nodo real y espera la prueba personal.
 La Fase 2 añade la elección al crear un nodo, la conversión a serie y la navegación Universo / Capítulos. No añade llamadas de pago. Un proyecto antiguo sigue abriéndose como producción individual.
 
 Cine deja de orbitar un único guion y pasa a poder alojar un universo audiovisual permanente del que salen muchos capítulos. La producción individual que existe hoy se conserva tal cual.
@@ -364,9 +364,9 @@ Las menciones se resuelven contra la biblioteca: resuelta, dudosa o ausente. Cre
 
 ### Fase 6 — Importación inteligente del universo
 
-Implementada en local, sin créditos. Desde el resumen y la biblioteca, «Importar universo» lee PDF, DOCX e imágenes. Separa las imágenes del archivo, propone personajes, localizaciones y referencias, y no incorpora nada hasta que el usuario aprueba. Un storyboard antiguo entra como referencia de composición, no como capítulo. Una identidad bloqueada no se toca. Una vista nueva de un personaje existente se añade como referencia y no sustituye la imagen maestra. La dirección escrita no se reemplaza.
+Implementada en local, sin créditos. Desde el resumen y la biblioteca, «Importar universo» lee PDF, DOCX e imágenes. Separa las imágenes del archivo, propone personajes, localizaciones y referencias, y no incorpora nada hasta que el usuario aprueba. Un storyboard antiguo entra como referencia de composición, no como capítulo. Una identidad bloqueada no se sustituye. Una vista nueva de un personaje existente se añade como referencia y no sustituye la imagen maestra. La dirección escrita no se reemplaza.
 
-La visión de pago no está conectada: la ruta de análisis de Cine valora un guion de texto, no un lote de imágenes, y añadir esa estimación tocaría el wallet. La lectura de esta fase no llama a un modelo.
+Esa lectura es la modalidad básica. No llama a un modelo. La interpretación visual de las imágenes es la fase 6B.
 
 ### Fase 7 — Continuidad de plano a plano
 
@@ -374,7 +374,7 @@ Implementada en local. Antes de generar, Cine lee el capítulo entero y propone,
 
 «Generar storyboard» enseña el número de planos, los fotogramas, las referencias que faltan y el coste estimado. Cada imagen sigue confirmando créditos por la ruta que ya existía. Si una falla, la cola se detiene y no se reintenta. No regenera un fotograma aprobado. Una corrección de un fotograma aprobado se guarda como versión. Si cambia un fotograma, solo se marcan desactualizados los que dependen de él.
 
-La exportación (PDF compacto, PDF de un plano por página y ZIP) sale del navegador y no gasta créditos. No hay animatic, ni segmentos de vídeo, ni análisis visual de pago, ni aprobación automática.
+La exportación (PDF compacto, PDF de un plano por página y ZIP) sale del navegador y no gasta créditos. No hay animatic, ni segmentos de vídeo, ni análisis visual de pago de los fotogramas, ni aprobación automática.
 
 ### Fase 8 — Animatic
 
@@ -736,3 +736,27 @@ Implementada. La planificación del storyboard es local y no llama a un modelo. 
 | Lienzo autenticado | Pendiente |
 
 La fase 8, el animatic, no está empezada.
+
+---
+
+## 16. Estado real de la Fase 6B
+
+Implementada. La importación básica de la fase 6 sigue siendo gratuita y no llama a un modelo. La importación inteligente es un gesto aparte.
+
+El análisis reutiliza Gemini 2.5 Flash, el mismo modelo multimodal que ya usa la visión de Foldder. No se usa el analizador de guion, que solo lee texto. Una confirmación en Cine enseña el número de imágenes y la estimación antes de la única llamada. El servidor reserva el crédito con el servicio `gemini-vision-analysis`, ya existente. No se ha modificado `wallet-cost-estimates.ts`. No hay reintento. No se generan imágenes.
+
+La estimación usa la tarifa de texto multimodal de `pricing-config`: 1200 tokens de instrucción más 1100 por imagen, y 2800 de respuesta. Con 8 imágenes son unas milésimas de dólar. El documento real puede subir de coste si entran las 16 imágenes del tope, porque cada fotografía cuenta como tokens de entrada. Sigue siendo una sola llamada, no una por recorte.
+
+| Criterio | Estado |
+| --- | --- |
+| Conservar la importación básica sin créditos | Cumplido |
+| No analizar al adjuntar el documento | Cumplido. El botón abre la confirmación |
+| Agrupar vistas de Lara, Brais y Xosé | Cumplido con una lectura simulada del documento |
+| Tres exteriores y seis interiores | Cumplido en esa lectura simulada |
+| Proponer plastilina y separar lo que una imagen fija no demuestra | Cumplido |
+| Páginas 7 y 8 como referencias de composición, sin capítulo | Cumplido |
+| Una vista nueva de una ficha bloqueada no sustituye la maestra ni el pin | Cumplido |
+| No sustituir una dirección ya escrita | Cumplido |
+| Ejecutar Gemini sobre DIP_CO_CAP1.pdf | Pendiente de autorización. Las pruebas usan mocks |
+
+La lectura de un guion fotografiado y el lienzo autenticado siguen pendientes.

@@ -1,4 +1,4 @@
-import { createLibraryEntity, importDirectionReferences, importLibraryImages, updateUniverseVisualDirection } from "./cine-library";
+import { createLibraryEntity, importDirectionReferences, importLibraryImages, updateLibraryEntity, updateUniverseVisualDirection } from "./cine-library";
 import {
   makeCineId,
   type CineLookKind,
@@ -241,7 +241,7 @@ export function proposeUniverseImport(
       parentId: image.parentIndex != null ? `parent-${image.page}-${image.parentIndex}` : undefined,
       groupId: disposition === "complement" ? matchId : matchId,
       description: foundNote(disposition, cards, matchId),
-      provenance: { document: input.sourceName, page: image.page, image: image.index },
+      provenance: { document: input.sourceName, page: image.page, image: image.index, x: image.x, y: image.y, w: image.w, h: image.h },
     });
   }
 
@@ -254,6 +254,11 @@ export function proposeUniverseImport(
     createdAt: new Date().toISOString(),
     directionNote: "La lectura local no cambia la dirección. Solo entra si la aceptas y la dirección aún no tiene notas.",
     directionAccepted: false,
+    analysis: "basic",
+    pageNotes: input.pages.map((page) => ({
+      page: page.page,
+      text: clusterLabels(page.labels).map((label) => label.text).join(" ").slice(0, 1500),
+    })).filter((page) => page.text),
   };
   const universe = data.universe ?? {
     characters: [],
@@ -282,7 +287,7 @@ export function updateUniverseImportItem(
   data: CineNodeData,
   proposalId: string,
   itemId: string,
-  patch: Partial<Pick<CineUniverseImportItem, "name" | "kind" | "accepted" | "disposition" | "matchId">>,
+  patch: Partial<Pick<CineUniverseImportItem, "name" | "kind" | "accepted" | "disposition" | "matchId" | "description">>,
 ): CineNodeData {
   return mapProposal(data, proposalId, (proposal) => ({
     ...proposal,
@@ -310,7 +315,7 @@ export function applyUniverseImport(data: CineNodeData, proposalId: string): Cin
     }
     const libraryKind = item.kind === "location" ? "location" : item.kind === "prop" ? "prop" : "character";
     const target = resolveTarget(next, item, created);
-    if (target?.locked) continue;
+    if (target?.locked && item.disposition !== "complement") continue;
     let entityId = target?.id;
     if (!entityId) {
       if (item.disposition === "complement") continue;
@@ -322,7 +327,9 @@ export function applyUniverseImport(data: CineNodeData, proposalId: string): Cin
     } else if (item.groupId) {
       created.set(item.groupId, { kind: item.kind, id: entityId });
     }
-    next = importLibraryImages(next, libraryKind, entityId, [{ assetId: item.assetId, s3Key: item.s3Key, name: provenanceName(item) }], item.disposition === "complement" ? "extra" : undefined);
+    const classification = item.disposition === "complement" ? viewClassification(item) : undefined;
+    next = importLibraryImages(next, libraryKind, entityId, [{ assetId: item.assetId, s3Key: item.s3Key, name: provenanceName(item) }], classification);
+    if (item.disposition !== "complement") next = writeObservedCard(next, libraryKind, entityId, item);
   }
 
   if (proposal.directionAccepted && proposal.directionPrompt && !next.universe?.visualDirection?.globalStylePrompt && !next.visualDirection.globalStylePrompt) {
@@ -330,6 +337,24 @@ export function applyUniverseImport(data: CineNodeData, proposalId: string): Cin
   }
 
   return mapProposal(next, proposalId, (current) => ({ ...current, status: "applied" }));
+}
+
+function viewClassification(item: CineUniverseImportItem): string {
+  if (item.view === "face" || item.view === "expression") return "rostro";
+  if (item.view === "wardrobe" || item.relation === "wardrobe") return "vestuario";
+  if (item.view === "texture") return "textura";
+  if (item.view) return "cuerpo entero";
+  return "extra";
+}
+
+function writeObservedCard(data: CineNodeData, kind: "character" | "location" | "prop", id: string, item: CineUniverseImportItem): CineNodeData {
+  const patch: Record<string, string> = {};
+  if (item.description) patch.description = item.description;
+  if (item.appearance) patch.appearance = item.appearance;
+  if (item.wardrobe) patch.wardrobe = item.wardrobe;
+  if (kind === "location" && item.setting) patch.type = item.setting;
+  if (!Object.keys(patch).length) return data;
+  return updateLibraryEntity(data, kind, id, patch);
 }
 
 function lookKind(kind: CineUniverseImportKind): CineLookKind {
