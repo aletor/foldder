@@ -60,7 +60,7 @@ describe("Cine series studio", () => {
     expect(screen.getByLabelText("Nombre de la serie")).toHaveValue("Serie");
     await user.click(screen.getByRole("button", { name: "Personajes" }));
     await user.click(screen.getByRole("button", { name: "Añadir personaje" }));
-    expect(screen.getByRole("button", { name: "Importar imágenes" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Importar imágenes" }).length).toBeGreaterThan(0);
     await user.click(screen.getByRole("button", { name: "Atrezo" }));
     expect(screen.getByRole("heading", { name: "Atrezo" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Voces" }));

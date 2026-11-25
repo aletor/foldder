@@ -15,6 +15,7 @@ import {
 } from "../cine-types";
 import { importDirectionReferences, libraryMaster, updateUniverseVisualDirection } from "../cine-library";
 import { acceptUniverseDirection } from "../cine-universe-import";
+import { CineSectionHead } from "./CineDesign";
 
 const ASPECTS: CineAspectRatio[] = ["16:9", "9:16", "1:1", "4:5", "2.39:1"];
 
@@ -41,10 +42,9 @@ export function CineUniverseDirection({
 
   return (
     <div data-cine-universe-direction>
-      <div className="head">
-        <h1>Dirección artística</h1>
+      <CineSectionHead title="Dirección artística">
         <button type="button" className="primary" onClick={() => fileRef.current?.click()}>Añadir referencias</button>
-      </div>
+      </CineSectionHead>
       <div className="mood">
         {(data.universe?.lookRefs ?? []).slice(0, 6).map((look) => {
           const image = libraryMaster(look).assetId;
@@ -73,8 +73,7 @@ export function CineUniverseDirection({
               ...(illustrated && direction.colorGrading === "film_emulation_kodak_fuji" ? { colorGrading: "low_contrast_fade_matte" as CineColorGrading } : {}),
             });
           }}
-          className="lead"
-          style={{ width: "100%", minHeight: 72, background: "#111", border: "1px solid #252525", padding: 8, resize: "vertical" }}
+          className="cine-textarea"
         />
       </label>
       {direction.globalStylePrompt ? <p className="kicker">Dirección aceptada</p> : <p className="kicker">Valores iniciales</p>}

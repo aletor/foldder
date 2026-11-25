@@ -26,7 +26,8 @@ import {
   type LibraryKind,
   type LibraryVisualKind,
 } from "../cine-library";
-import { PillButton, PrimaryButton, TextArea, TextInput } from "./CineStudioChrome";
+import { CineEmpty, CineGlyph, CineIconButton, CineMenu, CineModal, CineSectionHead } from "./CineDesign";
+import { TextArea, TextInput } from "./CineStudioChrome";
 
 const STATUS_LABEL: Record<string, string> = {
   draft: "Borrador",
@@ -189,13 +190,31 @@ export function CineLibraryBoard({
         onFiles(event.dataTransfer.files, openId);
       }}
     >
-      <div className="head">
-        <h1>{section === "characters" ? "Personajes" : section === "locations" ? "Localizaciones" : section === "props" ? "Atrezo" : section === "voices" ? "Voces" : "Referencias"}</h1>
-        <div className="row" style={{ position: "relative" }}>
-          {items.length ? <input aria-label="Buscar" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar" style={{ background: "transparent", border: 0, borderBottom: "1px solid #252525", width: 140 }} /> : null}
-          {items.length ? <button type="button" className="ghost" aria-pressed={selecting} onClick={() => { setSelecting((value) => !value); setPickedIds([]); }}>Seleccionar</button> : null}
-          {visualKind && items.length ? <button type="button" className="icon" aria-label={density === "compact" ? "Miniaturas grandes" : "Miniaturas compactas"} title={density === "compact" ? "Miniaturas grandes" : "Miniaturas compactas"} onClick={() => setDensity((value) => value === "compact" ? "normal" : "compact")}>▦</button> : null}
-          <button type="button" className="primary" aria-expanded={addOpen} onClick={() => setAddOpen((value) => !value)}>{section === "characters" ? "Añadir personaje" : section === "locations" ? "Añadir localización" : section === "props" ? "Añadir objeto" : section === "voices" ? "Añadir voz" : "Añadir referencia"}</button>
+      <CineSectionHead title={section === "characters" ? "Personajes" : section === "locations" ? "Localizaciones" : section === "props" ? "Atrezo" : section === "voices" ? "Voces" : "Referencias"}>
+        {items.length ? <input className="cine-search" aria-label="Buscar" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar" /> : null}
+        {items.length ? (
+          <CineIconButton label="Seleccionar" pressed={selecting} onClick={() => { setSelecting((value) => !value); setPickedIds([]); }}>
+            <CineGlyph name="select" />
+          </CineIconButton>
+        ) : null}
+        {visualKind && items.length ? (
+          <CineIconButton
+            label={density === "compact" ? "Miniaturas grandes" : "Miniaturas compactas"}
+            pressed={density === "compact"}
+            onClick={() => setDensity((value) => value === "compact" ? "normal" : "compact")}
+          >
+            <CineGlyph name="density" />
+          </CineIconButton>
+        ) : null}
+        <div className="cine-menu">
+          <button
+            type="button"
+            className="primary"
+            aria-expanded={addOpen}
+            onClick={() => setAddOpen((value) => !value)}
+          >
+            {section === "characters" ? "Añadir personaje" : section === "locations" ? "Añadir localización" : section === "props" ? "Añadir objeto" : section === "voices" ? "Añadir voz" : "Añadir referencia"}
+          </button>
           {addOpen ? (
             <div className="menu" role="menu">
               {visualKind ? <button type="button" onClick={() => { setAddOpen(false); importTarget.current = null; fileRef.current?.click(); }}>Importar imágenes</button> : null}
@@ -205,7 +224,7 @@ export function CineLibraryBoard({
             </div>
           ) : null}
         </div>
-      </div>
+      </CineSectionHead>
       <input ref={fileRef} type="file" accept={kind === "voice" ? "audio/*" : "image/*"} multiple className="is-hidden" aria-label="Importar archivos" onChange={(event) => { onFiles(event.target.files, importTarget.current); event.target.value = ""; }} />
       {selecting && pickedIds.length ? (
         <div className="row">
@@ -246,8 +265,8 @@ export function CineLibraryBoard({
       {section === "locations" && (data.universe?.importProposals ?? []).some((proposal) => proposal.analysis === "intelligent" && proposal.items.some((item) => item.kind === "location" && /^Interior\b/.test(item.name) && !item.setting)) ? (
         <p className="note">Algunas localizaciones no entraron en la llamada de visión: el máximo es 16 y antes se reservaban huecos para el storyboard. «Interior» es el nombre de la lectura básica. Cámbialo aquí y marca exterior si es una fachada.</p>
       ) : null}
-      <div data-density={density} className={selected ? "with-inspector" : undefined} style={{ display: "flex", gap: 16, alignItems: "flex-start", minWidth: 0 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
+      <div data-density={density} className="cine-library-layout">
+        <div className="cine-gallery">
           {items.length ? (
             section === "voices" ? (
               <div className="voices">
@@ -269,31 +288,43 @@ export function CineLibraryBoard({
                   const image = displayable(master.assetId || ("sampleAssetId" in item ? item.sampleAssetId : undefined));
                   const status = "libraryStatus" in item ? STATUS_LABEL[item.libraryStatus || "draft"] : "";
                   const refs = "references" in item ? (item.references?.length ?? 0) : 0;
+                  const pickOrOpen = () => {
+                    if (selecting) {
+                      setPickedIds((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]);
+                      return;
+                    }
+                    setOpenId(item.id);
+                  };
                   if (section === "props") {
                     return (
-                      <button type="button" key={item.id} data-cine-library-card={item.id} data-selected={pickedIds.includes(item.id) ? "true" : undefined} className={openId === item.id ? "prop on" : "prop"} onClick={() => { if (selecting) { setPickedIds((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]); return; } setOpenId(item.id); }} onDoubleClick={() => { if (image) setGalleryZoom(image); }}>
-                        {image ? <img src={image} alt="" style={{ width: "100%", height: "auto", maxHeight: 160, objectFit: "contain", background: "#111" }} /> : <span>Sin imagen</span>}
-                        {contextualProp(data, master.assetId) ? <em>Referencia contextual</em> : null}
-                        <strong>{item.name}</strong>
-                        <em>{status}</em>
+                      <button type="button" key={item.id} data-cine-library-card={item.id} data-selected={pickedIds.includes(item.id) ? "true" : undefined} className={openId === item.id ? "cine-gallery-card on" : "cine-gallery-card"} onClick={pickOrOpen} onDoubleClick={() => { if (image) setGalleryZoom(image); }}>
+                        {image ? <img src={image} alt="" style={{ maxHeight: 160, objectFit: "contain" }} /> : <span className="bare-face">Sin imagen</span>}
+                        <span className="cine-gallery-meta">
+                          <strong>{item.name}</strong>
+                          <em>{contextualProp(data, master.assetId) ? "Referencia contextual · " : ""}{status}</em>
+                        </span>
                       </button>
                     );
                   }
                   return (
-                      <button type="button" key={item.id} data-cine-library-card={item.id} data-selected={pickedIds.includes(item.id) ? "true" : undefined} className={openId === item.id ? (section === "characters" ? "portrait on" : "tile on") : (section === "characters" ? "portrait" : "tile")} onClick={() => { if (selecting) { setPickedIds((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]); return; } setOpenId(item.id); }} onDoubleClick={() => { if (image) setGalleryZoom(image); }}>
+                    <button type="button" key={item.id} data-cine-library-card={item.id} data-selected={pickedIds.includes(item.id) ? "true" : undefined} className={openId === item.id ? "cine-gallery-card on" : "cine-gallery-card"} onClick={pickOrOpen} onDoubleClick={() => { if (image) setGalleryZoom(image); }}>
                       {image ? <img src={image} alt="" /> : <span className="bare-face">Sin imagen</span>}
-                      <span><strong>{item.name}</strong><em>{status}{refs ? ` · ${refs} referencias` : ""}</em></span>
+                      <span className="cine-gallery-meta">
+                        <strong>{item.name}</strong>
+                        <em>{status}{refs ? ` · ${refs} referencias` : ""}</em>
+                      </span>
                     </button>
                   );
                 })}
               </div>
             )
           ) : (
-            <div className="drop" onClick={() => { importTarget.current = null; fileRef.current?.click(); }}>
-              <h2>{visualKind ? "Importar imágenes" : "Importar muestra"}</h2>
-              <p>Suelta archivos aquí. Cada imagen crea un recurso. No se analiza ni se genera nada.</p>
-              <button type="button" className="ghost" onClick={(event) => { event.stopPropagation(); create(); }}>Crear una ficha sin imagen</button>
-            </div>
+            <CineEmpty
+              title={EMPTY_LABEL[section] || "Sin recursos"}
+              lead={visualKind ? "Importa imágenes o crea la primera ficha. No se analiza ni se genera nada." : "Importa una muestra o crea la ficha a mano."}
+              action={<button type="button" className="primary" onClick={() => { importTarget.current = null; fileRef.current?.click(); }}>{visualKind ? "Importar imágenes" : "Importar muestra"}</button>}
+              secondary={<button type="button" className="text-btn" onClick={() => create()}>Crear sin imagen</button>}
+            />
           )}
           {section === "references" && data.universe?.reusableReferences.length ? (
             <div className="sheet" style={{ marginTop: 16 }}>
@@ -319,22 +350,22 @@ export function CineLibraryBoard({
       </div>
 
       {galleryZoom ? (
-        <div className="dialog" role="dialog" aria-label="Imagen ampliada" onClick={() => setGalleryZoom(null)}>
+        <CineModal label="Imagen ampliada" onClose={() => setGalleryZoom(null)}>
           <img src={galleryZoom} alt="" />
-          <button type="button" className="ghost" onClick={() => setGalleryZoom(null)}>Cerrar</button>
-        </div>
-      ) : null}
-      {notice ? <p className="mt-4 text-[11px] text-amber-200/80">{notice}</p> : null}
-      {confirm ? (
-        <div className="fixed inset-0 z-[100110] flex items-center justify-center bg-black/70 px-6" role="alertdialog">
-          <div className="w-full max-w-md">
-            <p className="text-sm leading-relaxed text-white">{confirm.title}</p>
-            <div className="mt-6 flex gap-3">
-              <PillButton type="button" onClick={() => setConfirm(null)}>Cancelar</PillButton>
-              <PrimaryButton type="button" onClick={() => { confirm.run(); setConfirm(null); }}> {confirm.accept}</PrimaryButton>
-            </div>
+          <div className="row">
+            <button type="button" className="ghost" onClick={() => setGalleryZoom(null)}>Cerrar</button>
           </div>
-        </div>
+        </CineModal>
+      ) : null}
+      {notice ? <p className="note">{notice}</p> : null}
+      {confirm ? (
+        <CineModal role="alertdialog" label={confirm.title} onClose={() => setConfirm(null)}>
+          <p>{confirm.title}</p>
+          <div className="row">
+            <button type="button" className="ghost" onClick={() => setConfirm(null)}>Cancelar</button>
+            <button type="button" className="primary" onClick={() => { confirm.run(); setConfirm(null); }}>{confirm.accept}</button>
+          </div>
+        </CineModal>
       ) : null}
     </div>
   );

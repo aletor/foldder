@@ -30,8 +30,35 @@
 .cine-ux .icon:hover, .cine-ux .cine-icon:hover { color: var(--text); }
 .cine-ux .cine-menu { position: relative; }
 .cine-ux .cine-menu .menu { top: 36px; right: 0; }
+.cine-ux .cine-icon.on { color: var(--text); }
 .cine-ux .cine-progress { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
 .cine-ux .cine-cover-still { height: 100%; overflow: hidden; }
+.cine-ux .cine-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+.cine-ux .cine-section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.cine-ux .cine-section-head h1 { margin: 0; }
+.cine-ux .cine-field { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
+.cine-ux .cine-field > span { letter-spacing: 0.06em; text-transform: uppercase; font-size: 11px; }
+.cine-ux .cine-field input, .cine-ux .cine-field textarea, .cine-ux .cine-field select,
+.cine-ux .cine-input, .cine-ux .cine-textarea, .cine-ux .cine-select {
+  width: 100%; min-height: 36px; padding: 8px 0; background: transparent; border: 0; border-bottom: 1px solid var(--line); color: var(--text); border-radius: 0;
+}
+.cine-ux .cine-textarea { min-height: 88px; resize: vertical; line-height: 1.45; }
+.cine-ux .cine-search { width: 160px; min-height: 36px; padding: 0 0 0 28px; background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%23a0a0a0' stroke-width='1.5'%3E%3Ccircle cx='6' cy='6' r='4.5'/%3E%3Cpath d='M9.5 9.5L12 12'/%3E%3C/svg%3E") left 4px center no-repeat; border: 0; border-bottom: 1px solid var(--line); }
+.cine-ux .cine-empty-panel { max-width: 520px; padding: 48px 8px; }
+.cine-ux .cine-empty-panel h2 { margin: 0; font-family: "Passion One", sans-serif; font-size: 40px; font-weight: 400; line-height: 0.95; }
+.cine-ux .cine-empty-panel p { margin: 12px 0 0; color: var(--muted); font-size: 15px; line-height: 1.45; max-width: 42ch; }
+.cine-ux .cine-empty-panel .primary { margin-top: 24px; }
+.cine-ux .cine-gallery-card { display: grid; gap: 8px; width: 100%; padding: 0; text-align: left; background: transparent; border: 0; color: inherit; }
+.cine-ux .cine-gallery-card img, .cine-ux .cine-gallery-card .bare-face { width: 100%; object-fit: cover; background: #111; }
+.cine-ux .cast .cine-gallery-card img, .cine-ux .cast .cine-gallery-card .bare-face { aspect-ratio: 3/4; object-position: top; }
+.cine-ux .places .cine-gallery-card img, .cine-ux .places .cine-gallery-card .bare-face { aspect-ratio: 16/9; }
+.cine-ux .cine-gallery-meta { display: grid; gap: 2px; min-width: 0; }
+.cine-ux .cine-gallery-meta strong { font-family: Helvetica, "Helvetica Neue", Arial, sans-serif; font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cine-ux .cine-gallery-meta em { color: var(--muted); font-size: 12px; font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cine-ux .cine-gallery-card.on img { outline: 1px solid var(--accent); outline-offset: -1px; }
+.cine-ux .cine-library-layout { display: flex; gap: 0; align-items: flex-start; min-width: 0; }
+.cine-ux .cine-library-layout > .cine-gallery { flex: 1; min-width: 0; }
+.cine-ux .inspector { width: 320px; max-width: 100%; flex: none; overflow-x: hidden; overflow-y: auto; max-height: calc(100vh - 56px); background: var(--panel); border-left: 1px solid var(--line); padding: 20px 18px 32px; }
 .cine-ux .text-btn, .cine-ux .fold, .cine-ux .danger { background: transparent; border: 0; color: var(--text); }
 .cine-ux .primary, .cine-ux .ghost { min-height: 40px; height: auto; padding: 8px 14px; font-size: 14px; border-radius: 0; white-space: nowrap; }
 .cine-ux .primary { background: var(--accent); border: 0; color: white; }
@@ -52,7 +79,6 @@
 .cine-ux .chapters em { grid-column: 2; color: var(--muted); font-style: normal; font-size: 11px; }
 .cine-ux .chapters .add { display: flex; margin-top: 10px; color: var(--muted); }
 .cine-ux main.stage { min-width: 0; flex: 1; overflow: auto; padding: 22px 24px 40px; }
-.cine-ux .inspector { width: 300px; max-width: 100%; flex: none; overflow-x: hidden; overflow-y: auto; max-height: calc(100vh - 50px); background: var(--panel); border-left: 1px solid var(--line); padding: 12px 14px 28px; }
 .cine-ux .still { background: transparent; }
 .cine-ux .still img { width: 100%; height: auto; max-height: 240px; object-fit: contain; background: #111; }
 .cine-ux .actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
