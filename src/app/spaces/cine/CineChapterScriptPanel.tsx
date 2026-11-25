@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { approveChapterLevel } from "../cine-chapters";
 import {
   acceptPendingDocument,
   acceptProposedPlan,
@@ -8,12 +9,14 @@ import {
   confirmChapterAssociation,
   createResourceForAssociation,
   importChapterDocument,
+  installSelectedProposals,
   interpretChapter,
   setChapterScriptMode,
   setChapterScriptText,
 } from "../cine-script";
 import { extractImageScript, extractScriptFile } from "../cine-script-extract";
-import { readActiveCineChapter, type CineNodeData } from "../cine-types";
+import { readProductionDocument } from "../cine-script-structure";
+import { readActiveCineChapter, type CineNodeData, type CineScriptDocument } from "../cine-types";
 
 function readFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -57,11 +60,68 @@ function AssociationRow({
   );
 }
 
+export async function documentFromFile(file: File): Promise<CineScriptDocument> {
+  if (file.name.toLowerCase().endsWith(".pdf")) {
+    const data = await readFile(file);
+    const response = await fetch("/api/spaces/cine/script-extract", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: file.name, data }),
+    });
+    const body = await response.json().catch(() => ({})) as { document?: CineScriptDocument; error?: string };
+    if (!response.ok || !body.document) throw new Error(body.error || "No he podido leer el PDF.");
+    return body.document;
+  }
+  return extractScriptFile(file.name, new Uint8Array(await file.arrayBuffer()));
+}
+
+export function ScriptProposalPicker({
+  document,
+  onConfirm,
+}: {
+  document: CineScriptDocument;
+  onConfirm: (keys: string[]) => void;
+}) {
+  const read = readProductionDocument(document);
+  const [picked, setPicked] = useState<string[]>([]);
+  const selected = read.proposals.filter((proposal) => picked.includes(proposal.key));
+  const shots = selected.reduce((sum, proposal) => sum + proposal.shotCount, 0);
+  const seconds = selected.reduce((sum, proposal) => sum + proposal.durationSeconds, 0);
+  const toggle = (key: string) => setPicked((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key]);
+  return (
+    <div data-cine-script-review>
+      <p className="note">{read.chapters.length} capítulos · {read.proposals.length} propuestas · {read.storyboardCount} storyboards. Elige qué versiones producir. Las demás se conservan en el documento.</p>
+      {read.chapters.map((chapter) => (
+        <div key={chapter.title}>
+          <h2>{chapter.title}</h2>
+          {chapter.proposals.map((proposal) => (
+            <label key={proposal.key} className="note" style={{ display: "grid", gridTemplateColumns: "20px 1fr", gap: 8, marginTop: 8 }}>
+              <input type="checkbox" checked={picked.includes(proposal.key)} onChange={() => toggle(proposal.key)} />
+              <span>
+                <strong>{proposal.title}</strong>
+                {` · ${proposal.shotCount} planos · ${proposal.durationSeconds} s · páginas ${proposal.pages.join(", ")}`}
+                {proposal.storyboardPage ? ` · storyboard en la página ${proposal.storyboardPage}` : ""}
+                {proposal.characters.length ? ` · ${proposal.characters.join(", ")}` : ""}
+              </span>
+            </label>
+          ))}
+        </div>
+      ))}
+      {read.sharedNotes ? <details><summary className="note">Instrucciones comunes</summary><p className="note">{read.sharedNotes.slice(0, 1600)}</p></details> : null}
+      {read.postNotes ? <details><summary className="note">Posproducción común</summary><p className="note">{read.postNotes.slice(0, 800)}</p></details> : null}
+      <p className="note">{picked.length ? `Se crearán ${picked.length} capítulos, ${shots} planos y ${seconds} segundos.` : "Ninguna alternativa queda elegida sola."}</p>
+      <button type="button" className="primary" disabled={!picked.length} onClick={() => onConfirm(picked)}>Crear planificación</button>
+    </div>
+  );
+}
+
 export function CineChapterScriptPanel({ data, onChange }: { data: CineNodeData; onChange: (next: CineNodeData) => void }) {
   const chapter = readActiveCineChapter(data);
   const [message, setMessage] = useState("");
   if (!chapter) return null;
   const activeDocument = chapter.documents?.find((item) => item.id === chapter.activeDocumentId) ?? chapter.documents?.at(-1);
+  const read = activeDocument ? readProductionDocument(activeDocument) : null;
+  const choosing = Boolean(read && read.proposals.length > 1 && !chapter.scenes.length);
   const total = chapter.scenes.reduce((sum, scene) => sum + (scene.durationSeconds ?? 0), 0);
 
   const importFiles = async (list: FileList | null) => {
@@ -71,8 +131,20 @@ export function CineChapterScriptPanel({ data, onChange }: { data: CineNodeData;
     const documents = files.filter((file) => !images.includes(file));
     let next = data;
     for (const file of documents) {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      next = importChapterDocument(next, chapter.id, await extractScriptFile(file.name, bytes));
+      try {
+        const extracted = await documentFromFile(file);
+        const read = readProductionDocument(extracted);
+        if (!read.valid && read.proposals.length === 0) {
+          next = importChapterDocument(next, chapter.id, extracted);
+          setMessage(read.reason || "No he podido interpretar el documento.");
+          continue;
+        }
+        if (read.proposals.length > 1) next = importChapterDocument(next, chapter.id, extracted);
+        else next = installSelectedProposals(next, extracted, read.proposals.map((proposal) => proposal.key), chapter.id);
+        setMessage("");
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : "No he podido leer el archivo.");
+      }
     }
     if (images.length) {
       const pages = [];
@@ -89,23 +161,29 @@ export function CineChapterScriptPanel({ data, onChange }: { data: CineNodeData;
         <button type="button" className="primary" onClick={() => document.getElementById(`cine-script-file-${chapter.id}`)?.click()}>Adjuntar guion</button>
         <input id={`cine-script-file-${chapter.id}`} className="is-hidden" aria-label="Adjuntar guion" type="file" multiple accept=".pdf,.docx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp" onChange={(event) => void importFiles(event.target.files)} />
       </div>
-      <label className="note">Escribir o pegar el guion
-        <textarea
-          aria-label="Texto del guion"
-          defaultValue={chapter.script.text}
-          key={chapter.script.sourceName || chapter.id}
-          onBlur={(event) => {
-            if (event.target.value !== chapter.script.text) onChange(setChapterScriptText(data, chapter.id, event.target.value));
-          }}
-          style={{ display: "block", width: "100%", minHeight: 120, marginTop: 8, background: "#111", border: "1px solid #252525", padding: 8 }}
-        />
-      </label>
-      {chapter.script.text.trim() || chapter.documents?.length ? (
+      {choosing && activeDocument ? (
+        <ScriptProposalPicker document={activeDocument} onConfirm={(keys) => onChange(installSelectedProposals(data, activeDocument, keys, chapter.id))} />
+      ) : (
+      <details>
+        <summary className="note">{chapter.script.text.trim() ? "Ver o editar el texto original" : "Escribir o pegar el guion"}</summary>
+        <label className="note">Texto del guion
+          <textarea
+            aria-label="Texto del guion"
+            defaultValue={chapter.script.text}
+            key={chapter.script.sourceName || chapter.id}
+            onBlur={(event) => {
+              if (event.target.value !== chapter.script.text) onChange(setChapterScriptText(data, chapter.id, event.target.value));
+            }}
+            style={{ display: "block", width: "100%", minHeight: 120, marginTop: 8, background: "#111", border: "1px solid #252525", padding: 8 }}
+          />
+        </label>
+      </details>
+      )}
+      {!choosing && (chapter.script.text.trim() || chapter.documents?.length) && !chapter.scenes.length ? (
       <div className="row">
-        <p className="note">{chapter.script.scriptMode === "technical" ? "Guion técnico detectado en la elección actual. Cine respetará los planos del documento." : "Cine propondrá los planos a partir del texto."}</p>
-        <button type="button" className="ghost" aria-pressed={chapter.script.scriptMode === "literary"} onClick={() => onChange(setChapterScriptMode(data, chapter.id, "literary"))}>Proponer planos</button>
-        <button type="button" className="ghost" aria-pressed={chapter.script.scriptMode === "technical"} onClick={() => onChange(setChapterScriptMode(data, chapter.id, "technical"))}>Respetar los planos</button>
-        <button type="button" className="primary" onClick={() => onChange(interpretChapter(data, chapter.id))}>Preparar planos</button>
+        <p className="note">{read?.valid ? "He encontrado planos numerados, encuadres y tiempos. Puedo respetar esa planificación." : "No hay una planificación audiovisual en el texto. Cine puede proponer los planos."}</p>
+        <button type="button" className="primary" onClick={() => onChange(interpretChapter(setChapterScriptMode(data, chapter.id, read?.valid ? "technical" : "literary"), chapter.id))}>Preparar planos</button>
+        <button type="button" className="ghost" onClick={() => onChange(setChapterScriptMode(data, chapter.id, chapter.script.scriptMode === "technical" ? "literary" : "technical"))}>{chapter.script.scriptMode === "technical" ? "Proponer planos en su lugar" : "Respetar los planos del documento"}</button>
         {chapter.pendingDocumentId ? (
           <button type="button" className="text-sm text-amber-100" onClick={() => onChange(acceptPendingDocument(data, chapter.id))}>Usar el documento nuevo</button>
         ) : null}
@@ -113,14 +191,16 @@ export function CineChapterScriptPanel({ data, onChange }: { data: CineNodeData;
           <button type="button" className="text-sm text-amber-100" onClick={() => onChange(acceptProposedPlan(data, chapter.id))}>Revisar y sustituir la planificación</button>
         ) : null}
       </div>
-      ) : <p className="note">Cuando haya texto, podrás preparar los planos. Todavía no hace falta elegir cómo interpretarlos.</p>}
-      {chapter.script.text.trim() || chapter.documents?.length ? (
+      ) : !chapter.scenes.length && !choosing ? <p className="note">Cuando haya texto, podrás preparar los planos. Todavía no hace falta elegir cómo interpretarlos.</p> : null}
+      {chapter.scenes.length ? (
       <p className="mt-2 text-sm text-white/55">
-        {chapter.script.scriptMode === "technical" ? "Se respetan los planos del guion" : "Cine propondrá los planos"}
+        {chapter.script.scriptMode === "technical" ? "Planificación tomada del documento." : "Planificación propuesta por Cine."}
         {chapter.script.sourceName ? ` · ${chapter.script.sourceName}` : ""}
-        {chapter.scenes.length ? ` · ${chapter.scenes.length} planos · ${total}s` : ""}
-        {chapter.declaredDurationSeconds ? ` · documento ${chapter.declaredDurationSeconds}s` : ""}
+        {` · ${chapter.scenes.length} planos · ${total} s`}
       </p>
+      ) : null}
+      {chapter.script.scriptMode === "technical" && chapter.scenes.length && chapter.approvals.planning !== "approved" ? (
+        <button type="button" className="primary" onClick={() => onChange(approveChapterLevel(data, chapter.id, "planning"))}>Confirmar planificación</button>
       ) : null}
       {message ? <p className="mt-1 text-sm text-white/45">{message}</p> : null}
       {chapter.pendingDocumentId ? <p className="mt-1 text-sm text-amber-100/80">Hay un documento nuevo. La planificación aprobada sigue vigente hasta que lo aceptes.</p> : null}

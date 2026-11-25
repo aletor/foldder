@@ -4,7 +4,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import "./cine-cinematic.css";
 import {
-  CINE_STATUS_LABELS,
   readActiveCineChapter,
   type CineNodeData,
   type CineScene,
@@ -12,6 +11,7 @@ import {
 import { libraryMaster, type LibraryGenerateRequest } from "../cine-library";
 import {
   approveChapterLevel,
+  chapterPhaseLabel,
   chapterProgress,
   createCineChapter,
   deleteCineChapter,
@@ -21,7 +21,10 @@ import {
 } from "../cine-chapters";
 import { canRevertCineSeries, renameActiveCineChapter, renameCineSeries, revertCineSeriesToIndividual, selectCineChapter } from "../cine-series-setup";
 import { getEffectiveCineFrameAsset } from "../cine-engine";
-import { CineChapterScriptPanel } from "./CineChapterScriptPanel";
+import { CineChapterScriptPanel, documentFromFile, ScriptProposalPicker } from "./CineChapterScriptPanel";
+import { installSelectedProposals } from "../cine-script";
+import { readProductionDocument } from "../cine-script-structure";
+import type { CineScriptDocument } from "../cine-types";
 import { CineLibraryBoard } from "./CineLibraryBoard";
 import { CineUniverseDirection } from "./CineUniverseDirection";
 import { CineUniverseImportReview } from "./CineUniverseImportReview";
@@ -112,6 +115,8 @@ export function CineSeriesStudio({
   const [revertOpen, setRevertOpen] = useState(false);
   const [importError, setImportError] = useState("");
   const [readingImport, setReadingImport] = useState(false);
+  const [scriptOffer, setScriptOffer] = useState<CineScriptDocument | null>(null);
+  const scriptFileRef = useRef<HTMLInputElement>(null);
   const [analyzingVision, setAnalyzingVision] = useState(false);
   const [visionStatus, setVisionStatus] = useState("");
   const [completeOpen, setCompleteOpen] = useState(false);
@@ -144,11 +149,43 @@ export function CineSeriesStudio({
   const openChapter = (id: string) => {
     if (active?.id !== id) onChange(selectCineChapter(data, id));
     const chapter = chapters.find((item) => item.id === id);
-    setChapterSurface(chapter?.scenes.length ? "storyboard" : "script");
+    setChapterSurface(chapter?.approvals.planning === "approved" && chapter.scenes.length ? "storyboard" : "script");
     setScreen("chapter");
     setMenu(false);
   };
   const openUniverseFile = () => universeFileRef.current?.click();
+  const readScriptFiles = async (list: FileList | null) => {
+    const files = [...(list ?? [])];
+    if (!files.length || readingImport) return;
+    setReadingImport(true);
+    setImportError("");
+    let next = data;
+    try {
+      for (const file of files) {
+        const extracted = await documentFromFile(file);
+        const read = readProductionDocument(extracted);
+        if (read.proposals.length > 1) {
+          setScriptOffer(extracted);
+          continue;
+        }
+        if (!read.valid) {
+          setImportError(read.reason || "No he podido interpretar el documento.");
+          continue;
+        }
+        next = installSelectedProposals(next, extracted, read.proposals.map((proposal) => proposal.key));
+      }
+      if (next !== data) {
+        onChange(next);
+        setScreen("chapter");
+        setChapterSurface("script");
+      }
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "No he podido leer el guion.");
+    } finally {
+      setReadingImport(false);
+      if (scriptFileRef.current) scriptFileRef.current.value = "";
+    }
+  };
   const readUniverseFile = async (list: FileList | null) => {
     const files = [...(list ?? [])];
     if (!files.length || readingImport) return;
@@ -326,12 +363,21 @@ export function CineSeriesStudio({
         <main className="stage">
           {screen === "home" ? (
             <section className="home">
+              {scriptOffer ? (
+                <ScriptProposalPicker document={scriptOffer} onConfirm={(keys) => {
+                  onChange(installSelectedProposals(data, scriptOffer, keys));
+                  setScriptOffer(null);
+                  setScreen("chapter");
+                  setChapterSurface("script");
+                }} />
+              ) : null}
               {!chapters.length && counts.characters === 0 ? (
                 <div className="drop">
                   <h1>Empieza la serie</h1>
                   <p>Importa un documento de dirección o crea el primer capítulo. No hace falta completar todas las fichas antes del guion.</p>
                   <div className="row">
-                    <button type="button" className="primary" onClick={openUniverseFile}>Importar referencias</button>
+                    <button type="button" className="primary" onClick={() => scriptFileRef.current?.click()}>Importar guiones</button>
+                    <button type="button" className="ghost" onClick={openUniverseFile}>Importar referencias</button>
                     {pendingItems.length && !pendingImport ? <button type="button" className="ghost" disabled={analyzingVision} onClick={() => setCompleteOpen(true)}>Completar análisis del universo</button> : null}
                     <button type="button" className="ghost" onClick={() => setScreen("characters")}>Importar imágenes</button>
                     {pendingImport ? <button type="button" className="ghost" onClick={() => setScreen("import")}>Revisar universo</button> : null}
@@ -358,13 +404,14 @@ export function CineSeriesStudio({
                       return (
                         <button type="button" key={chapter.id} className={still ? "tile" : "tile bare"} onClick={() => openChapter(chapter.id)}>
                           {still ? <img src={still} alt="" /> : <span className="bare-face">Sin imagen</span>}
-                          <span><b>{String(chapter.order).padStart(2, "0")}</b><strong>{chapter.title}</strong><em>{progress.shots ? `${progress.duration} s · ${chapter.status === "empty" ? `${progress.shots} planos` : CINE_STATUS_LABELS[chapter.status]}` : "Sin guion"}</em></span>
+                          <span><b>{String(chapter.order).padStart(2, "0")}</b><strong>{chapter.title}</strong><em>{progress.shots ? `${progress.duration} s · ${chapterPhaseLabel(chapter)}` : chapterPhaseLabel(chapter)}</em></span>
                         </button>
                       );
                     })}
                   </div>
                   <div className="row">
-                    <button type="button" className="primary" onClick={openUniverseFile}>Importar referencias</button>
+                    <button type="button" className="primary" onClick={() => scriptFileRef.current?.click()}>Importar guiones</button>
+                    <button type="button" className="ghost" onClick={openUniverseFile}>Importar referencias</button>
                     {pendingItems.length && !pendingImport ? <button type="button" className="ghost" disabled={analyzingVision} onClick={() => setCompleteOpen(true)}>Completar análisis del universo</button> : null}
                     {pendingImport ? <button type="button" className="ghost" onClick={() => setScreen("import")}>Revisar universo</button> : null}
                     {readingImport ? <p className="note">Leyendo el documento. No se genera ninguna imagen.</p> : null}
@@ -383,7 +430,7 @@ export function CineSeriesStudio({
               <div className="chapter-head">
                 <div>
                   <input aria-label="Nombre del capítulo" data-cine-chapter-title value={chapterTitle} onChange={(event) => setChapterTitle(event.target.value)} onBlur={commitChapterTitle} style={{ background: "transparent", border: 0, fontFamily: '"Passion One", sans-serif', fontSize: 36, width: "100%" }} />
-                  <p data-cine-chapter-status>{active.scenes.length ? `${chapterProgress(active).shots} planos · ${chapterProgress(active).duration} s${active.status === "empty" ? "" : ` · ${CINE_STATUS_LABELS[active.status]}`}` : CINE_STATUS_LABELS[active.status]}</p>
+                  <p data-cine-chapter-status>{active.scenes.length ? `${chapterProgress(active).shots} planos · ${chapterProgress(active).duration} s · ${chapterPhaseLabel(active)}` : chapterPhaseLabel(active)}</p>
                 </div>
                 <button type="button" className="ghost" aria-label="Acciones del capítulo" aria-expanded={menu} onClick={() => setMenu((value) => !value)}>Acciones</button>
                 {menu ? (
@@ -407,9 +454,13 @@ export function CineSeriesStudio({
                 <button type="button" aria-current={chapterSurface === "video" ? "page" : undefined} onClick={() => setChapterSurface("video")}>Vídeo</button>
               </div>
               {chapterSurface === "script" ? <CineChapterScriptPanel data={data} onChange={onChange} /> : null}
+              {chapterSurface !== "script" && !(active.scenes.length && (active.script.scriptMode !== "technical" || active.approvals.planning === "approved")) ? (
+                <p className="note">Confirma la planificación antes de generar. Una lectura incompleta no abre imágenes ni vídeo.</p>
+              ) : (
               <div className={chapterSurface === "script" ? "is-hidden" : undefined}>
                 {chapterWorkspace?.(chapterSurface === "video" ? "video" : "storyboard")}
               </div>
+              )}
             </>
           ) : null}
           {screen === "chapter" && !active ? <p className="note">Todavía no hay capítulos.</p> : null}
@@ -419,6 +470,7 @@ export function CineSeriesStudio({
         </main>
       </div>
       <input ref={universeFileRef} className="is-hidden" type="file" multiple accept="application/pdf,.pdf,.docx,image/*" aria-label="Importar referencias" onChange={(event) => void readUniverseFile(event.target.files)} />
+      <input ref={scriptFileRef} className="is-hidden" type="file" multiple accept=".pdf,.docx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp" aria-label="Importar guiones" onChange={(event) => void readScriptFiles(event.target.files)} />
       {completeOpen ? (
         <div className="dialog" role="dialog" aria-label="Completar análisis del universo">
           <article style={{ width: "min(520px, 100%)" }}>

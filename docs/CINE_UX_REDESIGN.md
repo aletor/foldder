@@ -96,3 +96,13 @@ La dirección muestra descripción, estética, formato, iluminación y color ant
 El guion no enseña la interpretación ni Preparar planos hasta que hay texto o un documento. Doble clic amplía la imagen. Escape cierra el visor y, si no hay visor, el inspector.
 
 Pendiente, sin controles ficticios: selección múltiple con aprobación conjunta, centro de pendientes como vista propia, indicador de guardado, portada editable, menú en cada tarjeta de capítulo sin abrirlo, atajos de flechas dentro del visor y recorte local de un objeto dentro de una escena. La Fase 8 no empieza. El lienzo autenticado no se ha recorrido en esta pasada.
+
+## Lectura de guiones — 25 nov 2026
+
+El PDF real no fallaba por falta de texto. El extractor anterior buscaba cadenas `(texto) Tj` en el archivo en crudo. En un PDF comprimido eso devuelve restos y pies de página, y `0–6 s` se leía como 0 segundos. La cabecera mostraba 5 segundos porque es la duración de relleno del motor cuando el plano no tiene una duración válida. Con esa lectura se podía marcar el guion como analizado.
+
+Ahora el PDF se lee con la capa de texto y la posición de cada fragmento. Se descartan los pies de página. Una tabla de planos se reconstruye por columnas. Un rango `0–6 s` dura 6 segundos. Si no hay planos utilizables, no se crea una escena y no se abre la generación.
+
+Un documento con varios capítulos y propuestas alternativas se enseña antes de crear nada. Nadie elige una alternativa por el usuario. La prueba con `Documento_de_produccion_Capitulos_1-3.pdf` obtiene 3 capítulos y 7 propuestas. Primer día de Brais, La máquina de cartas y Lo que guarda el archivo suman 22 planos y 180 segundos. Las duraciones de Brais son 6, 6, 6, 12, 10, 8, 5 y 7. Xosé no entra en ese capítulo. El storyboard esquemático queda asociado por página y no se convierte en fotograma.
+
+Sigue pendiente: recortar cada viñeta del storyboard, resolver los recursos que faltan desde el capítulo, la transcripción de un guion fotografiado y el centro de pendientes. No hay llamada de pago en esta lectura.

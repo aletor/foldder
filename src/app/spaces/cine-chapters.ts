@@ -1,6 +1,7 @@
 import { libraryMaster } from "./cine-library";
 import { markStoryboardStale } from "./cine-storyboard";
 import {
+  CINE_STATUS_LABELS,
   makeCineId,
   type CineAnalysisResult,
   type CineApprovals,
@@ -577,6 +578,14 @@ export function applyImageResultToChapter(data: CineNodeData, session: CineImage
     prompt: result.promptUsed || session.prompt,
     negativePrompt: result.negativePromptUsed || session.negativePrompt,
   });
+}
+
+export function chapterPhaseLabel(chapter: CineChapter): string {
+  const hasScript = Boolean(chapter.script.text.trim() || chapter.documents?.length);
+  if (!hasScript && !chapter.scenes.length) return "Sin guion";
+  if (chapter.script.scriptMode === "technical" && chapter.scenes.length && chapter.approvals.planning !== "approved") return "Planificación preparada";
+  if (chapter.approvals.planning === "approved" && chapter.approvals.frames !== "approved") return "Planificación confirmada";
+  return CINE_STATUS_LABELS[chapter.status];
 }
 
 export function chapterProgress(chapter: CineChapter): { shots: number; duration: number; frames: number; videos: number } {

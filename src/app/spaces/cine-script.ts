@@ -1,5 +1,6 @@
+import { proposalPages, readProductionDocument } from "./cine-script-structure";
 import { analyzeCineScript } from "./cine-engine";
-import { applyChapterAnalysis } from "./cine-chapters";
+import { applyChapterAnalysis, createCineChapter, updateCineChapter } from "./cine-chapters";
 import { createLibraryEntity } from "./cine-library";
 import {
   makeCineId,
@@ -33,10 +34,10 @@ function tokens(value: string): string[] {
 function columnOf(header: string): Column {
   const name = fold(header);
   if (/plano|numero|nº|n°/.test(name) && !/encuadre|tipo/.test(name)) return "number";
-  if (/duraci/.test(name)) return "duration";
+  if (/^tiempo\b|duraci/.test(name)) return "duration";
   if (/encuadre|tipo de plano/.test(name)) return "framing";
   if (/camara|cámara|movement|movemento/.test(name)) return "camera";
-  if (/acci[oó]n|accion/.test(name)) return "action";
+  if (/qu[eé] se ve|descripci|acci[oó]n|accion/.test(name)) return "action";
   if (/locuci|voz/.test(name)) return "voice";
   if (/dialog/.test(name)) return "dialogue";
   if (/person/.test(name)) return "characters";
@@ -63,6 +64,12 @@ export function parseDurationSeconds(raw: string): number | undefined {
     if (parts[3]) return Number(parts[1]) * 3600 + Number(parts[2]) * 60 + Number(parts[3]);
     if (text.includes(":")) return Number(parts[1]) * 60 + Number(parts[2]);
   }
+  const range = text.match(/(\d+(?:[.,]\d+)?)\s*[–—-]\s*(\d+(?:[.,]\d+)?)/);
+  if (range) {
+    const start = Number(range[1]!.replace(",", "."));
+    const end = Number(range[2]!.replace(",", "."));
+    if (Number.isFinite(start) && Number.isFinite(end) && end > start) return Math.round((end - start) * 1000) / 1000;
+  }
   const number = text.match(/(\d+(?:[.,]\d+)?)/);
   if (!number) return undefined;
   return Number(number[1]!.replace(",", "."));
@@ -73,7 +80,7 @@ function shotTypeOf(framing: string): { shotType: CineShot["shotType"]; known: b
   if (!text) return { shotType: "medium", known: false };
   if (text.includes("detalle")) return { shotType: "detail", known: true };
   if (text.includes("primer") || text.includes("primeiro")) return { shotType: "closeup", known: true };
-  if (text.includes("general") || text.includes("abierto")) return { shotType: "wide", known: true };
+  if (text.includes("entero") || text.includes("general") || text.includes("abierto")) return { shotType: "wide", known: true };
   if (text.includes("medio")) return { shotType: "medium", known: true };
   if (text.includes("cenital")) return { shotType: "top_shot", known: true };
   if (text.includes("contrapicado")) return { shotType: "low_angle", known: true };
@@ -85,7 +92,8 @@ function shotTypeOf(framing: string): { shotType: CineShot["shotType"]; known: b
 function cameraOf(raw: string): CineCameraMovementType | undefined {
   const text = fold(raw);
   if (!text) return undefined;
-  if (text.includes("estatic") || text.includes("fix")) return "static_subtle";
+  if (text.includes("estatic") || text.includes("fija") || text.includes("fijo") || text.includes("fix")) return "static_subtle";
+  if (text.includes("travell") || text.includes("travel")) return "tracking_forward";
   if (text.includes("pan")) return "pan";
   if (text.includes("tilt") || text.includes("bascul")) return "tilt";
   if (text.includes("pull")) return "pull_out";
@@ -171,6 +179,12 @@ function isInstitution(name: string): boolean {
   return INSTITUTIONS.some((item) => text.includes(item));
 }
 
+function shortActionTitle(action: string | undefined): string {
+  const sentence = action?.split(/(?<=\.)\s/)[0]?.trim() || "";
+  if (!sentence) return "";
+  return sentence.length > 52 ? `${sentence.slice(0, 49).trim()}…` : sentence;
+}
+
 function sceneFromDraft(draft: DraftShot, index: number): CineScene {
   const cells = draft.cells;
   const duration = parseDurationSeconds(cells.duration || "");
@@ -182,11 +196,12 @@ function sceneFromDraft(draft: DraftShot, index: number): CineScene {
   if (!cells.action) incomplete.push("acción");
   const camera = cameraOf(cells.camera || "");
   if (cells.camera && !camera) incomplete.push("cámara");
+  const range = (cells.duration || "").match(/(\d+(?:[.,]\d+)?)\s*[–—-]\s*(\d+(?:[.,]\d+)?)/);
   const documentFields: CineShotDocument = {
     originalShotNumber: draft.key || undefined,
     page: draft.page,
-    timecodeIn: cells.tcIn || undefined,
-    timecodeOut: cells.tcOut || undefined,
+    timecodeIn: range ? `${range[1]}s` : cells.tcIn || undefined,
+    timecodeOut: range ? `${range[2]}s` : cells.tcOut || undefined,
     framing: cells.framing || undefined,
     lens: cells.lens || undefined,
     locationZone: cells.zone || undefined,
@@ -208,7 +223,7 @@ function sceneFromDraft(draft: DraftShot, index: number): CineScene {
   return {
     id: makeCineId("cine_scene"),
     order: index + 1,
-    title: draft.key ? `Plano ${draft.key}` : `Plano ${index + 1}`,
+    title: shortActionTitle(cells.action) || (draft.key ? `Plano ${draft.key}` : `Plano ${index + 1}`),
     sourceText: source,
     visualSummary: cells.action || "",
     voiceOver: cells.voice || undefined,
@@ -506,7 +521,7 @@ export function acceptProposedPlan(data: CineNodeData, chapterId: string): CineN
       planningReview: "ready",
       planningStale: false,
       approvals: { ...chapter.approvals, planning: "pending" },
-      status: "analyzed",
+      status: "script_received",
     };
   });
 }
@@ -565,6 +580,23 @@ function applyTechnical(data: CineNodeData, chapterId: string): CineNodeData {
     : { extractedText: chapter.script.text, pages: [{ index: 1, text: chapter.script.text }] };
   const parsed = parseTechnicalDocument(source);
   const drafted = parsed.shots.map(sceneFromDraft);
+  const usable = drafted.some((scene) => (scene.durationSeconds ?? 0) > 0 && Boolean(scene.shot.action || scene.visualSummary || scene.voiceOver));
+  if (!usable) {
+    return replaceChapter(data, chapterId, (current) => current.scenes.length ? ({
+      ...current,
+      proposedScenes: [],
+      planningReview: "needs_user_match",
+      timing: [{ kind: "incomplete", message: "La lectura nueva no contiene planos utilizables. La planificación anterior sigue vigente." }],
+    }) : ({
+      ...current,
+      scenes: [],
+      proposedScenes: undefined,
+      planningReview: undefined,
+      timing: [{ kind: "incomplete", message: "La lectura no contiene planos utilizables. No se ha creado una escena de relleno." }],
+      status: current.script.text.trim() ? "script_received" : current.status,
+      approvals: { ...current.approvals, planning: "pending" },
+    }));
+  }
   const linked = associateMentions(data, drafted, parsed.shots);
   const timed = reviewTechnicalTiming(linked.scenes, parsed.declaredSeconds);
   if (!correspondenceIsReliable(chapter.scenes, timed.scenes)) {
@@ -592,7 +624,7 @@ function applyTechnical(data: CineNodeData, chapterId: string): CineNodeData {
     proposedScenes: undefined,
     planningStale: false,
     approvals: { ...current.approvals, planning: "pending" },
-    status: scenes.length ? "analyzed" : current.status,
+    status: "script_received",
   }));
 }
 
@@ -601,9 +633,48 @@ export function mixedInterpretationAvailable(): false {
   return false;
 }
 
+export function installSelectedProposals(data: CineNodeData, document: CineScriptDocument, keys: string[], updateChapterId?: string): CineNodeData {
+  const chosen = readProductionDocument(document).proposals.filter((proposal) => keys.includes(proposal.key));
+  let next = data;
+  let host = updateChapterId;
+  for (const proposal of chosen) {
+    const sourceName = `${document.name || "Guion"} · ${proposal.title}`;
+    const duplicate = next.chapters?.find((chapter) => chapter.script.sourceName === sourceName);
+    let chapterId = "";
+    if (duplicate?.approvals.planning === "approved") continue;
+    if (duplicate) chapterId = duplicate.id;
+    else if (host && next.chapters?.some((chapter) => chapter.id === host && chapter.approvals.planning !== "approved")) {
+      chapterId = host;
+      host = undefined;
+    } else {
+      next = createCineChapter(next, proposal.title);
+      chapterId = next.activeChapterId || "";
+    }
+    if (!chapterId) continue;
+    const pages = proposalPages(document, proposal);
+    const slice: CineScriptDocument = {
+      ...document,
+      id: makeCineId("cine_script_doc"),
+      name: sourceName,
+      pages,
+      extractedText: [readProductionDocument(document).sharedNotes, ...pages.map((page) => page.text)].filter(Boolean).join("\n\n"),
+    };
+    next = updateCineChapter(next, chapterId, {
+      title: proposal.title,
+      description: `${proposal.chapterTitle}. Páginas ${proposal.pages.join(", ")}.`,
+    });
+    next = importChapterDocument(next, chapterId, slice);
+    next = setChapterScriptMode(next, chapterId, "technical");
+    next = interpretChapter(next, chapterId);
+  }
+  return next;
+}
+
 export function interpretChapter(data: CineNodeData, chapterId: string): CineNodeData {
   const chapter = data.chapters?.find((item) => item.id === chapterId);
   if (!chapter) return data;
+  const active = chapter.documents?.find((item) => item.id === chapter.activeDocumentId) ?? chapter.documents?.at(-1);
+  if (active && readProductionDocument(active).proposals.length > 1) return data;
   if (chapter.script.scriptMode === "mixed") return data;
   if (chapter.script.scriptMode === "technical") return applyTechnical(data, chapterId);
   const analysis = analyzeCineScript(chapter.script.text, { mode: data.visualDirection.mode, visualDirection: data.universe?.visualDirection ?? data.visualDirection });
