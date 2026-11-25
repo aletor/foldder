@@ -240,9 +240,10 @@ export function WalletCostGuardDialog() {
   const description = operationDescription(request, dialogLanguage);
   const isSpanish = dialogLanguage === "es";
 
+  // Por encima de .cine-ux (z-index 200000). Si queda detrás, la generación espera un clic invisible y no llama a Gemini.
   const dialog = (
     <div
-      className="fixed inset-0 z-[100700] flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-[210000] flex items-center justify-center p-3 sm:p-4"
       data-foldder-i18n-ignore
       data-foldder-wallet-cost-guard
     >

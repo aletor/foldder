@@ -67,7 +67,7 @@ describe("WalletCostGuardDialog", () => {
     expect(guardRoot).toBeTruthy();
     expect(guardRoot?.parentElement).toBe(document.body);
     expect(container.contains(guardRoot)).toBe(false);
-    expect(guardRoot?.className).toContain("z-[100700]");
+    expect(guardRoot?.className).toContain("z-[210000]");
 
     await waitFor(() => {
       expect(document.body.style.overflow).toBe("hidden");
