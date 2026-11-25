@@ -25,8 +25,8 @@ describe("Cine series studio", () => {
     const user = userEvent.setup();
     const pending = normalizeCineData({ ...createEmptyCineNodeData(), productionChoice: "pending" });
     const { onChange, onCancelProductionChoice } = studio(pending);
-    expect(screen.getByRole("button", { name: /Individual/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Serie/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Producción individual/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Serie/ })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(onCancelProductionChoice).toHaveBeenCalledOnce();
     expect(onChange).not.toHaveBeenCalled();
@@ -37,14 +37,14 @@ describe("Cine series studio", () => {
     const pending = normalizeCineData({ ...createEmptyCineNodeData(), productionChoice: "pending" });
     const onIndividual = vi.fn();
     studio(pending, onIndividual);
-    await user.click(screen.getByRole("button", { name: /Individual/ }));
+    await user.click(screen.getByRole("button", { name: /Producción individual/ }));
     expect(onIndividual.mock.calls[0][0].productionMode).toBe("single");
     expect(onIndividual.mock.calls[0][0].productionChoice).toBeUndefined();
     expect(onIndividual.mock.calls[0][0].universe).toBeUndefined();
 
     const onSeries = vi.fn();
     studio(pending, onSeries);
-    await user.click(screen.getAllByRole("button", { name: /Serie/ })[1]);
+    await user.click(screen.getAllByRole("button", { name: /^Serie/ })[1]);
     const chosen = onSeries.mock.calls[0][0] as CineNodeData;
     expect(chosen.productionMode).toBe("series");
     expect(chosen.productionChoice).toBeUndefined();
@@ -59,12 +59,15 @@ describe("Cine series studio", () => {
     studio(series, onChange);
     expect(screen.getByLabelText("Nombre de la serie")).toHaveValue("Serie");
     await user.click(screen.getByRole("button", { name: "Personajes" }));
+    await user.click(screen.getByRole("button", { name: "Añadir personaje" }));
     expect(screen.getByRole("button", { name: "Importar imágenes" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Atrezo" }));
     expect(screen.getByRole("heading", { name: "Atrezo" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Voces" }));
     expect(screen.getByRole("heading", { name: "Voces" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Individual" }));
+    onChange.mockClear();
+    await user.click(screen.getByLabelText("Menú de producción"));
+    await user.click(screen.getByRole("button", { name: "Convertir en producción individual" }));
     await user.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(onChange).not.toHaveBeenCalled();
   });
@@ -96,20 +99,26 @@ describe("Cine series studio", () => {
     studio(normalizeCineData(converted), onChange);
     await user.click(screen.getByRole("button", { name: "Personajes" }));
     expect(screen.getByText("Lara")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Individual" }));
+    onChange.mockClear();
+    await user.click(screen.getByLabelText("Menú de producción"));
+    await user.click(screen.getByRole("button", { name: "Convertir en producción individual" }));
     await user.click(screen.getByRole("button", { name: "Volver" }));
-    expect(onChange.mock.calls[0][0].productionMode).toBe("single");
-    expect(onChange.mock.calls[0][0].chapters).toBeUndefined();
+    const reverted = onChange.mock.calls.at(-1)?.[0] as CineNodeData;
+    expect(reverted.productionMode).toBe("single");
+    expect(reverted.chapters).toBeUndefined();
     expect(convertCineIndividualToSeries(converted)).toBe(converted);
   });
 
   it("opens an empty chapter on the script and an empty storyboard", async () => {
+    cleanup();
     const user = userEvent.setup();
     const series = normalizeCineData(chooseCineSeriesProduction(createEmptyCineNodeData()));
     const onChange = vi.fn();
     studio(series, onChange);
-    await user.click(screen.getByRole("button", { name: "Crear el primer capítulo" }));
-    const created = onChange.mock.calls[0][0] as CineNodeData;
+    onChange.mockClear();
+    await user.click(screen.getByRole("button", { name: "Empezar desde cero" }));
+    const created = onChange.mock.calls.map((call) => call[0] as CineNodeData).find((item) => item.chapters?.length === 1);
+    expect(created).toBeTruthy();
     expect(created.chapters).toHaveLength(1);
     cleanup();
     studio(normalizeCineData(created));

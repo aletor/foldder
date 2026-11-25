@@ -353,7 +353,12 @@ export function CineSeriesStudio({
         <input data-cine-series-title aria-label="Nombre de la serie" value={seriesTitle} onChange={(event) => setSeriesTitle(event.target.value)} onBlur={commitSeriesTitle} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
         <span className="spacer" />
         <span className="note" data-cine-save-state>{saveLabel}</span>
-        {reversible ? <button type="button" className="text-btn" data-cine-revert onClick={() => setRevertOpen(true)}>Individual</button> : null}
+        {reversible ? (
+          <details className="prod-menu">
+            <summary aria-label="Menú de producción">Producción</summary>
+            <button type="button" data-cine-revert onClick={() => setRevertOpen(true)}>Convertir en producción individual</button>
+          </details>
+        ) : null}
         <button type="button" className="icon" aria-label="Cerrar estudio" onClick={onClose}><Icon name="close" /></button>
       </header>
       <div className="body">
@@ -395,17 +400,16 @@ export function CineSeriesStudio({
                 }} />
               ) : null}
               {!chapters.length && counts.characters === 0 ? (
-                <div className="drop">
-                  <h1>Empieza la serie</h1>
-                  <p>Importa un documento de dirección o crea el primer capítulo. No hace falta completar todas las fichas antes del guion.</p>
-                  <div className="row">
-                    <button type="button" className="primary" onClick={() => scriptFileRef.current?.click()}>Importar guiones</button>
-                    <button type="button" className="ghost" onClick={openUniverseFile}>Importar referencias</button>
-                    {pendingItems.length && !pendingImport ? <button type="button" className="ghost" disabled={analyzingVision} onClick={() => setCompleteOpen(true)}>Completar análisis del universo</button> : null}
-                    <button type="button" className="ghost" onClick={() => setScreen("characters")}>Importar imágenes</button>
-                    {pendingImport ? <button type="button" className="ghost" onClick={() => setScreen("import")}>Revisar universo</button> : null}
-                    <button type="button" className="ghost" onClick={() => { onChange(createCineChapter(data)); setScreen("chapter"); setChapterSurface("script"); }}>Crear el primer capítulo</button>
+                <div className="welcome">
+                  <h1>¿Cómo quieres empezar?</h1>
+                  <p className="note">Cine distingue el documento al leerlo. No hace falta elegir el importador interno.</p>
+                  <div className="start-paths">
+                    <button type="button" className="primary" onClick={() => scriptFileRef.current?.click()}>Importar un documento</button>
+                    <button type="button" onClick={openUniverseFile}>Añadir imágenes</button>
+                    <button type="button" onClick={() => { onChange(createCineChapter(data)); setScreen("chapter"); setChapterSurface("script"); }}>Empezar desde cero</button>
                   </div>
+                  {pendingImport ? <button type="button" className="text-btn" onClick={() => setScreen("import")}>Revisar universo</button> : null}
+                  {pendingItems.length && !pendingImport ? <button type="button" className="text-btn" disabled={analyzingVision} onClick={() => setCompleteOpen(true)}>Completar análisis del universo</button> : null}
                   {readingImport ? <p className="note">Leyendo el documento. No se genera ninguna imagen.</p> : null}
                   {importError ? <p className="note">{importError}</p> : null}
                 </div>
@@ -506,7 +510,7 @@ export function CineSeriesStudio({
                 <button type="button" aria-current={chapterSurface === "video" ? "page" : undefined} onClick={() => setChapterSurface("video")}>Vídeo</button>
               </div>
               {chapterSurface === "script" ? <CineChapterScriptPanel data={data} onChange={onChange} onGenerate={onGenerate} /> : null}
-              {chapterSurface !== "script" && !(active.scenes.length && (active.script.scriptMode !== "technical" || active.approvals.planning === "approved")) ? (
+              {chapterSurface !== "script" && active.scenes.length > 0 && active.script.scriptMode === "technical" && active.approvals.planning !== "approved" ? (
                 <p className="note">Confirma la planificación antes de generar. Una lectura incompleta no abre imágenes ni vídeo.</p>
               ) : (
               <div className={chapterSurface === "script" ? "is-hidden" : undefined}>

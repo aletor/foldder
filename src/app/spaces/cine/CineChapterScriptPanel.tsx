@@ -85,34 +85,42 @@ function AssociationRow({
     canvas.getContext("2d")?.drawImage(loaded, Math.round(loaded.naturalWidth * 0.14), Math.round(loaded.naturalHeight * 0.14), width, height, 0, 0, width, height);
     onChange(importAssociationImage(data, chapterId, associationId, canvas.toDataURL("image/jpeg", 0.9)));
   };
+  const [open, setOpen] = useState(false);
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-white/75">
-      <span>{mention} · {status === "doubtful" ? "dudosa" : "ausente"} · {indispensable ? "imprescindible en sus planos" : "secundario"}</span>
-      {note ? <span className="note">{note}</span> : null}
-      <select aria-label={`Asociar ${mention}`} value={entityId} className="bg-transparent" onChange={(event) => setEntityId(event.target.value)}>
-        <option value="">Elegir</option>
-        {options?.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
-      </select>
-      <button type="button" disabled={!entityId} onClick={() => onChange(confirmChapterAssociation(data, chapterId, associationId, entityId))}>Asociar</button>
-      <button type="button" disabled={!entityId} onClick={() => onChange(assignAssociationAlias(data, chapterId, associationId, entityId))}>Guardar alias</button>
-      <label className="ghost">Importar imagen
-        <input aria-label={`Importar imagen de ${mention}`} type="file" accept="image/*" className="is-hidden" onChange={(event) => { readImage(event.target.files?.[0]); event.target.value = ""; }} />
-      </label>
-      <button type="button" onClick={() => onChange(createResourceForAssociation(data, chapterId, associationId))}>Crear manualmente</button>
-      {onGenerate ? <button type="button" onClick={() => {
-        const created = createResourceForAssociation(data, chapterId, associationId);
-        onChange(created);
-        const association = created.chapters?.find((item) => item.id === chapterId)?.associations?.find((item) => item.id === associationId);
-        const visual = kind === "prop" ? "prop" : kind === "location" || kind === "zone" ? "location" : "character";
-        if (association?.entityId) onGenerate({ kind: visual, id: association.entityId, intent: "version" });
-      }}>Crear con IA</button> : null}
-      <select aria-label={`Recortar referencia de ${mention}`} value={cropSource} className="bg-transparent" onChange={(event) => setCropSource(event.target.value)}>
-        <option value="">Recortar referencia</option>
-        {images.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select>
-      <button type="button" disabled={!cropSource} onClick={() => void crop()}>Recorte central</button>
-      <button type="button" onClick={() => onChange(deferChapterAssociation(data, chapterId, associationId))}>Dejar pendiente</button>
-    </div>
+    <article className="pending-card">
+      <div>
+        <strong>{mention}</strong>
+        <p className="note">{kind === "character" ? "Personaje" : kind === "location" || kind === "zone" ? "Decorado" : kind === "prop" ? "Atrezo" : kind === "voice" ? "Voz" : "Referencia"} · {indispensable ? "Impide generar" : "Aviso"}{note ? ` · ${note}` : ""}</p>
+      </div>
+      <button type="button" className="ghost" onClick={() => setOpen((value) => !value)}>{open ? "Cerrar" : "Resolver"}</button>
+      {open ? (
+        <div className="pending-actions">
+          <select aria-label={`Asociar ${mention}`} value={entityId} onChange={(event) => setEntityId(event.target.value)}>
+            <option value="">Asociar a uno existente</option>
+            {options?.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
+          </select>
+          <button type="button" disabled={!entityId} onClick={() => onChange(confirmChapterAssociation(data, chapterId, associationId, entityId))}>Asociar</button>
+          <button type="button" disabled={!entityId} onClick={() => onChange(assignAssociationAlias(data, chapterId, associationId, entityId))}>Guardar alias</button>
+          <label className="ghost">Importar imagen
+            <input aria-label={`Importar imagen de ${mention}`} type="file" accept="image/*" className="is-hidden" onChange={(event) => { readImage(event.target.files?.[0]); event.target.value = ""; }} />
+          </label>
+          <button type="button" onClick={() => onChange(createResourceForAssociation(data, chapterId, associationId))}>Crear manualmente</button>
+          {onGenerate ? <button type="button" onClick={() => {
+            const created = createResourceForAssociation(data, chapterId, associationId);
+            onChange(created);
+            const association = created.chapters?.find((item) => item.id === chapterId)?.associations?.find((item) => item.id === associationId);
+            const visual = kind === "prop" ? "prop" : kind === "location" || kind === "zone" ? "location" : "character";
+            if (association?.entityId) onGenerate({ kind: visual, id: association.entityId, intent: "version" });
+          }}>Crear con IA</button> : null}
+          <select aria-label={`Recortar referencia de ${mention}`} value={cropSource} onChange={(event) => setCropSource(event.target.value)}>
+            <option value="">Recorte de una referencia</option>
+            {images.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+          <button type="button" disabled={!cropSource} onClick={() => void crop()}>Recorte central</button>
+          <button type="button" onClick={() => onChange(deferChapterAssociation(data, chapterId, associationId))}>Dejar pendiente</button>
+        </div>
+      ) : null}
+    </article>
   );
 }
 
@@ -140,33 +148,40 @@ export function ScriptProposalPicker({
 }) {
   const read = readProductionDocument(document);
   const [picked, setPicked] = useState<string[]>([]);
+  const [alternatives, setAlternatives] = useState(false);
   const selected = read.proposals.filter((proposal) => picked.includes(proposal.key));
   const shots = selected.reduce((sum, proposal) => sum + proposal.shotCount, 0);
   const seconds = selected.reduce((sum, proposal) => sum + proposal.durationSeconds, 0);
-  const toggle = (key: string) => setPicked((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key]);
+  const choose = (chapterTitle: string, key: string) => setPicked((current) => {
+    const chapterKeys = read.chapters.find((chapter) => chapter.title === chapterTitle)?.proposals.map((proposal) => proposal.key) ?? [key];
+    const without = alternatives ? current : current.filter((item) => !chapterKeys.includes(item));
+    return without.includes(key) ? without.filter((item) => item !== key) : [...without, key];
+  });
   return (
     <div data-cine-script-review>
-      <p className="note">{read.chapters.length} capítulos · {read.proposals.length} propuestas · {read.storyboardCount} storyboards. Elige qué versiones producir. Las demás se conservan en el documento.</p>
+      <p className="note">{read.chapters.length} capítulos · {read.proposals.length} propuestas. Elige una versión por capítulo. Las demás se conservan.</p>
+      <label className="note"><input type="checkbox" checked={alternatives} onChange={(event) => setAlternatives(event.target.checked)} /> Producir varias alternativas del mismo capítulo</label>
       {read.chapters.map((chapter) => (
-        <div key={chapter.title}>
+        <section key={chapter.title} className="proposal-group">
           <h2>{chapter.title}</h2>
-          {chapter.proposals.map((proposal) => (
-            <label key={proposal.key} className="note" style={{ display: "grid", gridTemplateColumns: "20px 1fr", gap: 8, marginTop: 8 }}>
-              <input type="checkbox" checked={picked.includes(proposal.key)} onChange={() => toggle(proposal.key)} />
-              <span>
-                <strong>{proposal.title}</strong>
-                {` · ${proposal.shotCount} planos · ${proposal.durationSeconds} s · páginas ${proposal.pages.join(", ")}`}
-                {proposal.storyboardPage ? ` · storyboard en la página ${proposal.storyboardPage}` : ""}
-                {proposal.characters.length ? ` · ${proposal.characters.join(", ")}` : ""}
-              </span>
-            </label>
-          ))}
-        </div>
+          <div className="proposal-row">
+            {chapter.proposals.map((proposal) => {
+              const thumb = document.compositionPanels?.find((panel) => panel.proposalTitle === proposal.title || panel.page === proposal.storyboardPage)?.assetId;
+              return (
+                <button type="button" key={proposal.key} className={picked.includes(proposal.key) ? "proposal on" : "proposal"} aria-pressed={picked.includes(proposal.key)} onClick={() => choose(chapter.title, proposal.key)}>
+                  {thumb ? <img src={thumb} alt="" /> : <span className="missing">Sin viñeta</span>}
+                  <strong>{proposal.title}</strong>
+                  <em>{proposal.shotCount} planos · {proposal.durationSeconds} s{proposal.characters.length ? ` · ${proposal.characters.slice(0, 3).join(", ")}` : ""}</em>
+                </button>
+              );
+            })}
+          </div>
+        </section>
       ))}
       {read.sharedNotes ? <details><summary className="note">Instrucciones comunes</summary><p className="note">{read.sharedNotes.slice(0, 1600)}</p></details> : null}
       {read.postNotes ? <details><summary className="note">Posproducción común</summary><p className="note">{read.postNotes.slice(0, 800)}</p></details> : null}
       <p className="note">{picked.length ? `Se crearán ${picked.length} capítulos, ${shots} planos y ${seconds} segundos.` : "Ninguna alternativa queda elegida sola."}</p>
-      <button type="button" className="primary" disabled={!picked.length} onClick={() => onConfirm(picked)}>Crear planificación</button>
+      <button type="button" className="primary" disabled={!picked.length} onClick={() => onConfirm(picked)}>Crear capítulos</button>
     </div>
   );
 }
@@ -279,9 +294,12 @@ export function CineChapterScriptPanel({ data, onChange, onGenerate }: { data: C
       ) : null}
       {chapter.planningReview === "needs_user_match" ? <p className="mt-1 text-sm text-amber-100/80">No se puede emparejar esta versión con la planificación anterior. No se ha sustituido.</p> : null}
       {chapter.timing?.length ? (
-        <ul className="mt-2 space-y-1 text-sm text-white/70">
-          {chapter.timing.slice(0, 6).map((issue) => <li key={`${issue.kind}-${issue.shot}-${issue.message}`}>{issue.message}</li>)}
-        </ul>
+        <details>
+          <summary className="note">{chapter.timing.length} avisos de locución</summary>
+          <ul className="mt-2 space-y-1 text-sm text-white/70">
+            {chapter.timing.slice(0, 6).map((issue) => <li key={`${issue.kind}-${issue.shot}-${issue.message}`}>{issue.message}</li>)}
+          </ul>
+        </details>
       ) : null}
       {chapter.associations?.filter((item) => item.status !== "resolved").map((item) => (
         <AssociationRow key={item.id} data={data} chapterId={chapter.id} associationId={item.id} mention={item.mention} status={item.status} kind={item.kind} indispensable={item.indispensable} note={item.note} onChange={onChange} onGenerate={onGenerate} />
@@ -289,14 +307,14 @@ export function CineChapterScriptPanel({ data, onChange, onGenerate }: { data: C
       {chapter.scenes.length ? (
         <table className="plan">
           <thead>
-            <tr><th>#</th><th>Duración</th><th>Plano</th><th>Acción</th><th>Locución</th></tr>
+            <tr><th>#</th><th>Duración</th><th>Encuadre</th><th>Acción</th><th>Locución</th></tr>
           </thead>
           <tbody>
             {chapter.scenes.map((scene) => (
               <tr key={scene.id}>
                 <td>{scene.order}</td>
                 <td>{scene.durationSeconds !== undefined ? `${scene.durationSeconds} s` : "—"}</td>
-                <td>{scene.title}</td>
+                <td>{scene.shot.shotType}</td>
                 <td>{scene.shot.action || scene.visualSummary}{scene.document?.timecodeIn ? ` · ${scene.document.timecodeIn}–${scene.document.timecodeOut}` : ""}</td>
                 <td>{scene.voiceOver || "—"}</td>
               </tr>
