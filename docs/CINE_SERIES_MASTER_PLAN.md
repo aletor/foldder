@@ -11,7 +11,7 @@ No es otro generador de vídeo. Es un estudio de producción: identidad aprobada
 
 ## 1. Cómo usar este documento
 
-Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1 a 7 y la fase 6B están hechas, y su integración también. La Fase 8 (dirección de movimiento) está en el estudio real. La Fase 9 (generar el vídeo) no empieza sola. El rediseño visual ya está en el estudio de serie.
+Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1 a 7 y la fase 6B están hechas, y su integración también. La Fase 8 (dirección de movimiento) y la Fase 9 (generar el vídeo con Veo) están en el estudio real. La Fase 10 no empieza sola. El rediseño visual ya está en el estudio de serie.
 
 Las decisiones de producto están cerradas en la sección 12.
 
@@ -384,13 +384,13 @@ La previsualización recorre los momentos. No es un montaje: no hay pistas, cort
 
 ### Fase 9 — Vídeo fiel al plan, y lotes que se pueden parar
 
-### Fase 9 — Vídeo fiel al plan, y lotes que se pueden parar
+Implementada sobre Gemini Veo 3.1, que es el proveedor que el motor de Cine ya llamaba. 720p admite 4, 6 y 8 s. 1080p y 4K solo admiten 8 s. La duración editorial no se reescribe. Si un plano de 5 s no cabe en una duración admitida, el archivo sale a 6 s y el punto de salida queda en 5 s, sin recortar ni acelerar el archivo. Un plano de 12 s a 720p sale en dos segmentos cuya suma coincide con 12 s. Un plano de 10 s sale en 6 s + 4 s.
 
-`durationSeconds` del plano no se reescribe. `generatedDurationSeconds` guarda lo que el modelo aceptó. Si hacen falta varios tramos, Cine propone cómo seleccionar, recortar y unir para recuperar la duración editorial sin tirar acciones; no acelera, no ralentiza y no toca el guion hasta que el usuario acepta esa propuesta.
+Veo no combina referencias extra con el fotograma inicial, no acepta los fotogramas intermedios como control, no prolonga un vídeo y no genera audio en esta ruta. El minutado se escribe en el prompt y la pantalla lo dice. Seedance sigue en el nodo de vídeo del lienzo; Cine no lo usa.
 
-Un plano con un solo fotograma puede generar vídeo. Un plano largo puede planificarse en segmentos aunque todavía falten fotogramas intermedios.
+La galería muestra las tomas del capítulo. Generar un lote de más de un vídeo pide una sola confirmación de wallet por el máximo estimado. Cada vídeo se reserva al empezar en el servidor. Si uno falla, el lote se detiene y no se reintenta. Una toma aprobada no se regenera. Cerrar el estudio no continúa la cola: lo que aún no se ha enviado no se envía, y un resultado que llegue después no se escribe en otro plano.
 
-Lote: confirmación de créditos, secuencia, parada en el primer error. El usuario puede detener la cola y reanudarla con otro gesto. Al reanudar no se vuelven a generar recursos ya aprobados.
+No se ha lanzado ninguna generación de pago en las pruebas. La `media_list` existente no se ha rehecho; el inventario del capítulo queda preparado en la ficha de la toma. El montaje sigue en Video Editor.
 
 ### Fase 10 — Audio importado y entrega de locuciones
 
@@ -860,4 +860,6 @@ La primera generación real de un fotograma de Lara salió como fotografía de u
 
 La capa de presentación del 25 nov 2026 deja de mostrar Individual como acción suelta, unifica el arranque vacío en tres caminos y presenta las propuestas de guion como tarjetas. Los recursos pendientes se abren con Resolver. La tira de planos reserva altura dentro de la vista de dirección. No es una validación del lienzo autenticado. La Fase 8 no empieza.
 
-La Fase 8 autorizada después de ese cierre no es el animatic de montaje. Es la dirección de movimiento dentro del plano: secuenciador, instrucción en lenguaje natural, cámara ya leída del guion, segmentos de más de 8 s anotados para más adelante y una previsualización de los momentos. Preparar movimiento no llama al proveedor. Confirmar no genera vídeo. La Fase 9, que sí generaría las tomas, no está empezada. Generar un fotograma de control nuevo sigue siendo la generación de storyboard ya existente, con su confirmación de coste; esta fase no añade otra llamada.
+La Fase 8 autorizada después de ese cierre no es el animatic de montaje. Es la dirección de movimiento dentro del plano: secuenciador, instrucción en lenguaje natural, cámara ya leída del guion, segmentos de más de 8 s anotados para más adelante y una previsualización de los momentos. Preparar movimiento no llama al proveedor. Confirmar no genera vídeo.
+
+La Fase 9 genera las tomas con Veo a partir de esa dirección. La duración editorial se conserva. El lote confirma una vez el máximo y se detiene en el primer error. No se ha gastado crédito en la validación. La Fase 10 no está empezada.

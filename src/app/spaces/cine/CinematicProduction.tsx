@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   CINE_CAMERA_MOVEMENT_LABELS,
   CINE_SHOT_LABELS,
@@ -20,9 +20,10 @@ import { libraryMaster } from "../cine-library";
 import { placeLooksExterior, rankLocations, shotReadsInterior } from "../cine-shot-resolve";
 import { planChapterStoryboard, storyboardCostLabel, storyboardDecisions, storyboardExportShots, storyboardJobs, type StoryboardJob } from "../cine-storyboard";
 import { storyboardPdf, storyboardZip } from "../cine-storyboard-export";
-import { CineGlyph, CineIconButton, CineMenu, CineModal, CineSectionHead } from "./CineDesign";
+import { CineEmpty, CineGlyph, CineIconButton, CineMenu, CineModal, CineSectionHead } from "./CineDesign";
 import { CineMotionPanel } from "./CineMotionPanel";
 import { prepareSceneMotion } from "../cine-motion";
+import { chapterVideoInventory, CINE_VIDEO_PROVIDER, jobsForScene, reviewScenesForVideo, type CineVideoJob } from "../cine-video-plan";
 
 type Need = "place" | "reference" | "generate" | "review" | "approved" | "generating" | "error";
 type PickerKind = "place" | "character" | "prop";
@@ -441,48 +442,124 @@ export function CinematicStoryboard({
   );
 }
 
+function takeLabel(scene: CineScene, generating: boolean): string {
+  if (generating) return "Generando";
+  if (scene.video?.status === "error") return "Error";
+  if (scene.video?.approvedVideoAssetId && scene.video.approvedVideoAssetId === scene.video.videoAssetId && !scene.videoOutdated) return "Aprobado";
+  if (scene.videoOutdated && scene.video?.videoAssetId) return "Desactualizado";
+  if (scene.video?.videoAssetId) return "Pendiente de aprobación";
+  if (scene.video?.status === "missing_frames") return "Pendiente";
+  return "Pendiente";
+}
+
 export function CinematicVideo({
+  title = "Vídeo",
   scenes,
   generatingTarget,
   message,
-  onGenerate,
+  onGenerateJobs,
   onPrepare,
+  onApprove,
+  onPause,
+  onRestore,
+  onDeleteVersion,
 }: {
+  title?: string;
   scenes: CineScene[];
   generatingTarget: string | null;
   message: string;
-  onGenerate: (scene: CineScene) => void;
-  onPrepare: (scene: CineScene) => void;
+  onGenerateJobs: (jobs: CineVideoJob[], correction?: string) => void;
+  onPrepare: () => void;
+  onApprove: (scene: CineScene) => void;
+  onPause: () => void;
+  onRestore: (scene: CineScene, assetId: string) => void;
+  onDeleteVersion: (scene: CineScene, assetId: string) => void;
 }) {
-  const [selected, setSelected] = useState(scenes[0]?.id ?? "");
-  const scene = scenes.find((item) => item.id === selected) ?? scenes[0];
-  const videoSrc = scene?.video?.videoAssetId && /^(https?:|data:|blob:|\/)/.test(scene.video.videoAssetId) ? scene.video.videoAssetId : undefined;
+  const visible = scenes.filter((item) => !item.archived);
+  const review = reviewScenesForVideo(visible, "720p");
+  const [selected, setSelected] = useState(visible[0]?.id ?? "");
+  const [compare, setCompare] = useState("");
+  const [note, setNote] = useState("");
+  const player = useRef<HTMLVideoElement>(null);
+  const scene = visible.find((item) => item.id === selected) ?? visible[0];
   const still = scene ? srcOf(getEffectiveCineFrameAsset(scene.frames[primary(scene)])) : undefined;
-  if (!scenes.length) return <p className="note">Todavía no hay planos de vídeo.</p>;
+  const videoSrc = scene?.video?.videoAssetId && /^(https?:|data:|blob:|\/)/.test(scene.video.videoAssetId) ? scene.video.videoAssetId : undefined;
+  const editorial = visible.reduce((sum, item) => sum + (item.durationSeconds ?? item.shot.durationSeconds ?? 0), 0);
+  const done = visible.filter((item) => item.video?.videoAssetId).length;
+  const waiting = visible.filter((item) => item.video?.videoAssetId && item.video.approvedVideoAssetId !== item.video.videoAssetId).length;
+  const primaryLabel = review.incidents.length ? "Resolver pendientes" : review.jobs.length ? "Generar vídeos" : waiting ? "Revisar tomas" : "Preparar generación";
+  const runPrimary = () => {
+    if (review.incidents.length) return;
+    if (review.jobs.length) onGenerateJobs(review.jobs);
+    else if (waiting) {
+      const next = visible.find((item) => item.video?.videoAssetId && item.video.approvedVideoAssetId !== item.video.videoAssetId);
+      if (next) setSelected(next.id);
+    } else onPrepare();
+  };
+  if (!visible.length) return <CineEmpty title="Vídeo" lead="Todavía no hay planos de vídeo." />;
   return (
-    <div>
-      <CineSectionHead title="Vídeo">
-        <button type="button" className="primary" disabled={Boolean(generatingTarget)} onClick={() => scenes.forEach((item) => { if (!item.video?.videoAssetId) onPrepare(item); })}>Preparar pendientes</button>
+    <div className="cine-video">
+      <CineSectionHead title={`${title} · ${visible.length} planos · ${editorial} s · ${done}/${visible.length}`}>
+        {generatingTarget ? <button type="button" className="ghost" onClick={onPause}>Pausar</button> : null}
+        <button type="button" className="primary" disabled={Boolean(generatingTarget) || review.incidents.length > 0} onClick={runPrimary}>{primaryLabel}</button>
       </CineSectionHead>
-      <p className="note">Cada toma corresponde a su plano. Las funciones de animatic no están activas.</p>
+      <p className="note">{CINE_VIDEO_PROVIDER.name}. {review.segments} vídeos · {review.generativeSeconds} s generativos · máximo {review.estimatedUsd.toFixed(2)} USD. {CINE_VIDEO_PROVIDER.notes[3]}</p>
+      {review.incidents.map((item) => <p key={item.sceneId} className="note">{item.title}: {item.message}</p>)}
+      {review.adaptations.slice(0, 4).map((item) => <p key={item} className="note">{item}</p>)}
       {message ? <p className="note">{message}</p> : null}
-      <div className="board d-4">
-        {scenes.map((item) => {
+      <div className="cine-video-gallery">
+        {visible.map((item) => {
           const image = srcOf(getEffectiveCineFrameAsset(item.frames[primary(item)]));
+          const active = generatingTarget === `video:${item.id}`;
           return (
-            <button type="button" key={item.id} className={scene?.id === item.id ? "frame on" : "frame"} onClick={() => setSelected(item.id)}>
-              {image ? <img src={image} alt="" /> : <span className="missing">Sin vídeo</span>}
-              <span className="meta"><b>{item.order}</b><em>{item.video?.durationSeconds ?? item.durationSeconds ?? "—"} s</em><strong>{shotTitle(item)}</strong></span>
+            <button type="button" key={item.id} className={scene?.id === item.id ? "cine-video-card on" : "cine-video-card"} onClick={() => { setSelected(item.id); setCompare(""); }}>
+              {image ? <img src={image} alt="" /> : <span className="missing">Sin fotograma</span>}
+              <span className="meta"><b>{item.order}</b><em>{item.durationSeconds ?? item.shot.durationSeconds ?? "—"} s</em><strong>{shotTitle(item)}</strong><i>{takeLabel(item, active)}</i></span>
             </button>
           );
         })}
       </div>
       {scene ? (
-        <section>
-          <h2>Plano {scene.order}</h2>
-          {still ? <img src={still} alt="" /> : null}
-          {videoSrc ? <video src={videoSrc} controls poster={still} /> : <p className="note">Sin toma</p>}
-          <button type="button" className="primary" disabled={Boolean(generatingTarget)} onClick={() => onGenerate(scene)}>{scene.video?.videoAssetId ? "Regenerar vídeo" : "Generar vídeo"}</button>
+        <section className="cine-video-stage">
+          <div className="cine-motion-head">
+            <h2>Plano {scene.order}</h2>
+            <div className="cine-empty-secondary">
+              <CineIconButton label="Plano anterior" onClick={() => { const index = visible.findIndex((item) => item.id === scene.id); setSelected(visible[Math.max(0, index - 1)]?.id ?? scene.id); }}>‹</CineIconButton>
+              <CineIconButton label={player.current?.paused === false ? "Pausar" : "Reproducir"} onClick={() => { const node = player.current; if (!node) return; if (node.paused) void node.play(); else node.pause(); }}>▶</CineIconButton>
+              <CineIconButton label="Plano siguiente" onClick={() => { const index = visible.findIndex((item) => item.id === scene.id); setSelected(visible[Math.min(visible.length - 1, index + 1)]?.id ?? scene.id); }}>›</CineIconButton>
+            </div>
+          </div>
+          {videoSrc ? <video ref={player} key={videoSrc} src={videoSrc} poster={still} controls playsInline /> : still ? <img src={still} alt="" /> : <p className="note">Sin toma</p>}
+          {scene.video?.generatedDurationSeconds && scene.video.generatedDurationSeconds !== (scene.durationSeconds ?? scene.shot.durationSeconds) ? <p className="note">Archivo de {scene.video.generatedDurationSeconds} s. El plano sigue en {scene.durationSeconds ?? scene.shot.durationSeconds} s. Entrada {scene.video.inPointSeconds ?? 0} s, salida {scene.video.outPointSeconds ?? scene.video.generatedDurationSeconds} s. El archivo no se recorta.</p> : null}
+          {scene.video?.warnings?.slice(0, 2).map((item) => <p key={item} className="note">{item}</p>)}
+          <div className="cine-cover-actions">
+            {videoSrc ? <a className="ghost" href={videoSrc} download>Descargar</a> : null}
+            {scene.video?.videoAssetId && scene.video.approvedVideoAssetId !== scene.video.videoAssetId ? <button type="button" className="ghost" onClick={() => onApprove(scene)}>Aprobar toma</button> : null}
+            <button type="button" className="ghost" disabled={Boolean(generatingTarget) || !jobsForScene(scene).length} onClick={() => onGenerateJobs(jobsForScene(scene), note.trim() || undefined)}>{note.trim() ? "Generar corrección" : scene.video?.videoAssetId ? "Generar otra toma" : "Generar esta toma"}</button>
+          </div>
+          <textarea className="cine-textarea" aria-label="Corrección de la toma" placeholder="Cómo debe cambiar el movimiento. Se genera una toma nueva y se conserva la anterior." value={note} onChange={(event) => setNote(event.target.value)} />
+          {(scene.videoSegments?.length ?? 0) > 1 || (scene.video?.versions?.length ?? 0) > 0 ? (
+            <details className="advanced">
+              <summary>Segmentos y versiones</summary>
+              {(scene.videoSegments ?? []).map((segment, index) => (
+                <p key={`${segment.segmentIndex ?? index}`} className="note">Segmento {(segment.segmentIndex ?? index) + 1}: {segment.generatedDurationSeconds ?? segment.durationSeconds} s{segment.videoAssetId ? "" : " · pendiente"}</p>
+              ))}
+              {(scene.video?.versions ?? []).map((version) => version.assetId ? (
+                <div key={version.id} className="cine-empty-secondary">
+                  <button type="button" className="text-btn" onClick={() => setCompare(compare === version.assetId ? "" : version.assetId || "")}>Comparar</button>
+                  <button type="button" className="text-btn" onClick={() => onRestore(scene, version.assetId || "")}>Recuperar</button>
+                  <button type="button" className="text-btn" onClick={() => { if (window.confirm("¿Eliminar esta alternativa?")) onDeleteVersion(scene, version.assetId || ""); }}>Eliminar</button>
+                </div>
+              ) : null)}
+              {compare && /^(https?:|data:|blob:|\/)/.test(compare) ? <video src={compare} controls playsInline /> : null}
+            </details>
+          ) : null}
+          <details className="advanced">
+            <summary>Configuración del proveedor</summary>
+            {CINE_VIDEO_PROVIDER.notes.map((item) => <p key={item} className="note">{item}</p>)}
+            <p className="note">La posproducción no entra en el vídeo. {scene.document?.postNotes || scene.onScreenText?.join(" ") || "Sin rótulos pendientes."}</p>
+            {chapterVideoInventory([scene]).map((item) => <p key={`${item.sceneId}-${item.segmentIndex}`} className="note">Inventario · plano {item.order} · segmento {item.segmentIndex + 1} · editorial {item.editorialDuration} s · archivo {item.fileDuration} s</p>)}
+          </details>
         </section>
       ) : null}
     </div>

@@ -37,6 +37,8 @@ import {
 } from "lucide-react";
 import { fetchAuthedMedia } from "@/lib/fetch-authed-media";
 import { requestGeneratedVideo } from "@/lib/video-generation-client";
+import { requestWalletCostDecision, type WalletStatusResponse } from "@/lib/wallet-client-events";
+import { FOLDDER_WALLET_PREFLIGHT_SKIP_HEADER } from "@/lib/wallet-fetch-preflight";
 import { FoldderStudioHeader } from "./FoldderStudioHeader";
 import {
   CINE_CAMERA_MOVEMENT_LABELS,
@@ -109,6 +111,8 @@ import { CinematicStoryboard, CinematicVideo } from "./cine/CinematicProduction"
 import { assembleCineFrameRequest, artDirectionFromReferences } from "./cine-frame-request";
 import { referenceIsDirectFile, referenceLoaded, referenceStorageKey } from "./cine-shot-resolve";
 import { applyStoryboardDirection, storyboardJobBlocked, toggleStoryboardReference, type StoryboardJob } from "./cine-storyboard";
+import { jobsForScene, planGenerativeSegments, reviewScenesForVideo, runCineVideoQueue, segmentPlanPatch, type CineVideoJob } from "./cine-video-plan";
+import { estimateGeminiVeoVideoUsd, veoResolutionMultiplier } from "@/lib/pricing-config";
 import { moveCompositionPanel } from "./cine-composition";
 import { chooseCineSeriesProduction, commitCineIndividualProduction, convertCineIndividualToSeries } from "./cine-series-setup";
 import { applyChapterAnalysis, approveChapterLevel, chapterSceneBlocked, commitChapterView, deliverOriginFrame, deliverOriginVideo, markOriginFrameStatus, projectChapterStudio } from "./cine-chapters";
@@ -1691,16 +1695,51 @@ export function CineStudio({
     return next;
   }, [publish]);
 
-  const generateSceneVideo = useCallback(async (scene: CineScene) => {
-    if (generatingTarget) return;
+  const placeVideoClip = useCallback((sceneId: string, plan: CineVideoPlan, baselineVideoAssetId?: string) => {
+    const index = plan.segmentIndex ?? 0;
+    if (index === 0) {
+      const delivered = commitVideoPlan(sceneId, plan, baselineVideoAssetId);
+      if ((plan.segmentCount ?? 1) < 2) return delivered;
+      const next = {
+        ...delivered,
+        scenes: delivered.scenes.map((item) => {
+          if (item.id !== sceneId) return item;
+          const segments = [...(item.videoSegments ?? [])];
+          segments[0] = item.video ?? plan;
+          return { ...item, videoSegments: segments };
+        }),
+      };
+      publish(updated({ ...next, status: nextStatus(next) }));
+      return next;
+    }
+    const next = {
+      ...viewRef.current,
+      scenes: viewRef.current.scenes.map((item) => {
+        if (item.id !== sceneId) return item;
+        const segments = [...(item.videoSegments ?? [])];
+        const previous = segments[index];
+        const remembered = previous?.videoAssetId && plan.videoAssetId && previous.videoAssetId !== plan.videoAssetId
+          ? { id: makeCineId("cine_version"), assetId: previous.videoAssetId, s3Key: previous.videoS3Key, source: "generate" as const, createdAt: new Date().toISOString() }
+          : undefined;
+        segments[index] = { ...plan, versions: remembered ? [...(previous?.versions ?? []), remembered] : previous?.versions ?? plan.versions };
+        return { ...item, videoSegments: segments };
+      }),
+    };
+    publish(updated({ ...next, status: nextStatus(next) }));
+    return next;
+  }, [commitVideoPlan, publish]);
+
+  const generateSceneVideo = useCallback(async (scene: CineScene, options?: { job?: CineVideoJob; skipWallet?: boolean; correction?: string; quiet?: boolean }) => {
+    if (generatingTarget || videoGenerationInFlightRef.current) return false;
     const preparedPlan = prepareSceneForVideo(viewRef.current, scene.id, nodeId);
     const baselineVideoAssetId = scene.video?.videoAssetId ?? "";
+    const job = options?.job;
     if (preparedPlan.status === "missing_frames") {
       commitVideoPlan(scene.id, preparedPlan, baselineVideoAssetId);
       setVideoPrepareSummary(`Faltan frames en ${scene.title}: ${cineMissingFramesLabel(preparedPlan.missingFrames)}`);
-      return;
+      return false;
     }
-    if (preparedPlan.status === "generated" && !window.confirm("Esta escena ya tiene un vídeo generado. Se creará una nueva versión sin borrar el plan anterior del JSON exportable. ¿Continuar?")) return;
+    if (!options?.quiet && preparedPlan.status === "generated" && (job?.segmentIndex ?? 0) === 0 && !window.confirm("Esta escena ya tiene un vídeo. Se guardará la toma anterior y se generará otra. ¿Continuar?")) return false;
 
     const provider = "gemini" as const;
     const apiAspectRatio = cineVideoApiAspectRatio(preparedPlan.aspectRatio);
@@ -1718,16 +1757,38 @@ export function CineStudio({
         ...(preparedPlan.aspectRatio !== apiAspectRatio ? [`El proveedor de vídeo recibirá ${apiAspectRatio}; la dirección original de Cine es ${preparedPlan.aspectRatio}.`] : []),
       ],
     };
-    commitVideoPlan(scene.id, inFlightPlan, baselineVideoAssetId);
+    const fallbackSegment = planGenerativeSegments(preparedPlan.durationSeconds, "720p")[0];
+    const activeJob: CineVideoJob = job ?? {
+      sceneId: scene.id,
+      title: scene.title,
+      order: scene.order,
+      segmentIndex: 0,
+      segmentCount: 1,
+      editorialDuration: preparedPlan.durationSeconds,
+      editorialStart: 0,
+      editorialEnd: fallbackSegment?.outPoint ?? preparedPlan.durationSeconds,
+      generatedDuration: fallbackSegment?.generatedDuration ?? 8,
+      inPoint: 0,
+      outPoint: fallbackSegment?.outPoint ?? preparedPlan.durationSeconds,
+      resolution: "720p",
+      prompt: "",
+    };
+    const timedPlan: CineVideoPlan = {
+      ...inFlightPlan,
+      ...segmentPlanPatch(scene, activeJob, inFlightPlan),
+      prompt: [preparedPlan.prompt, activeJob.prompt, options?.correction].filter(Boolean).join("\n"),
+    };
+    placeVideoClip(scene.id, timedPlan, baselineVideoAssetId);
+    const sendLastFrame = activeJob.segmentIndex === activeJob.segmentCount - 1;
     try {
       const firstAsset = preparedPlan.mode === "start_end_frames" ? preparedPlan.startFrameAssetId : preparedPlan.singleFrameAssetId;
       const firstKey = preparedPlan.mode === "start_end_frames" ? preparedPlan.startFrameS3Key : preparedPlan.singleFrameS3Key;
-      const lastAsset = preparedPlan.mode === "start_end_frames" ? preparedPlan.endFrameAssetId : undefined;
-      const lastKey = preparedPlan.mode === "start_end_frames" ? preparedPlan.endFrameS3Key : undefined;
+      const lastAsset = sendLastFrame && preparedPlan.mode === "start_end_frames" ? preparedPlan.endFrameAssetId : undefined;
+      const lastKey = sendLastFrame && preparedPlan.mode === "start_end_frames" ? preparedPlan.endFrameS3Key : undefined;
       const firstFrame = await resolveCineAssetUrl(firstAsset, firstKey);
-      const lastFrame = preparedPlan.mode === "start_end_frames" ? await resolveCineAssetUrl(lastAsset, lastKey) : undefined;
+      const lastFrame = lastAsset || lastKey ? await resolveCineAssetUrl(lastAsset, lastKey) : undefined;
       if (!firstFrame) throw new Error("No encuentro un frame base válido para generar vídeo.");
-      if (preparedPlan.mode === "start_end_frames" && !lastFrame) throw new Error("Falta resolver el frame final para generar vídeo start/end.");
+      if (sendLastFrame && preparedPlan.mode === "start_end_frames" && !lastFrame) throw new Error("Falta resolver el frame final para generar vídeo start/end.");
 
       const frameAssetIds = new Set([preparedPlan.singleFrameAssetId, preparedPlan.startFrameAssetId, preparedPlan.endFrameAssetId].filter(Boolean));
       const baseReferenceCount = [firstFrame, lastFrame].filter(Boolean).length;
@@ -1752,38 +1813,38 @@ export function CineStudio({
       let json: { output?: string; key?: string; error?: string };
       try {
         json = await requestGeneratedVideo("/api/gemini/video", {
-          prompt: preparedPlan.prompt,
+          prompt: timedPlan.prompt,
           firstFrame,
           lastFrame,
           videoRefSlots,
-          resolution: "1080p",
-          aspectRatio: apiAspectRatio,
-          durationSeconds: preparedPlan.durationSeconds,
+          resolution: activeJob.resolution,
+          aspectRatio: apiAspectRatio === "9:16" ? "9:16" : "16:9",
+          durationSeconds: activeJob.generatedDuration,
           audio: false,
           negativePrompt: preparedPlan.negativePrompt,
           cameraPreset: preparedPlan.cameraPrompt || preparedPlan.cameraDescription,
-        });
+        }, options?.skipWallet ? { headers: { [FOLDDER_WALLET_PREFLIGHT_SKIP_HEADER]: "1" } } : undefined);
       } catch (error) {
         json = { error: error instanceof Error ? error.message : "No se pudo generar el vídeo." };
       }
       if (!json.output) {
         const message = json.error || "No se pudo generar el vídeo.";
-        commitVideoPlan(scene.id, {
-          ...inFlightPlan,
+        placeVideoClip(scene.id, {
+          ...timedPlan,
           status: "error",
           errorMessage: message,
           metadata: {
-            ...inFlightPlan.metadata,
+            ...timedPlan.metadata,
             generatedFrom: "cine-node",
             cineNodeId: nodeId,
             updatedAt: new Date().toISOString(),
           },
         }, baselineVideoAssetId);
         setVideoPrepareSummary(message);
-        return;
+        return false;
       }
       const generatedPlan: CineVideoPlan = {
-        ...inFlightPlan,
+        ...timedPlan,
         status: "generated",
         videoAssetId: json.output,
         videoUrl: json.output,
@@ -1800,23 +1861,25 @@ export function CineStudio({
 	          updatedAt: new Date().toISOString(),
 	        },
       };
-      commitVideoPlan(scene.id, generatedPlan, baselineVideoAssetId);
+      placeVideoClip(scene.id, generatedPlan, baselineVideoAssetId);
       setVideoPrepareSummary(`Vídeo generado · ${scene.title}`);
+      return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : "No se pudo generar el vídeo.";
       console.warn("Cine video generation failed:", message);
-      commitVideoPlan(scene.id, {
-        ...inFlightPlan,
+      placeVideoClip(scene.id, {
+        ...timedPlan,
         status: "error",
         errorMessage: message,
 	        metadata: {
-	          ...inFlightPlan.metadata,
+	          ...timedPlan.metadata,
 	          generatedFrom: "cine-node",
 	          cineNodeId: nodeId,
 	          updatedAt: new Date().toISOString(),
 	        },
       }, baselineVideoAssetId);
       setVideoPrepareSummary(message);
+      return false;
     } finally {
       if (videoGenerationInFlightRef.current === targetKey) {
         videoGenerationInFlightRef.current = null;
@@ -1824,7 +1887,60 @@ export function CineStudio({
       setGeneratingTarget(null);
       setGenerationMessage("");
     }
-  }, [commitVideoPlan, generatingTarget, nodeId, safeData]);
+  }, [commitVideoPlan, generatingTarget, nodeId, placeVideoClip, safeData]);
+
+  const videoQueueRef = useRef({ paused: false, running: false });
+  const generateVideoJobs = useCallback(async (jobs: CineVideoJob[], correction?: string) => {
+    if (!jobs.length || videoQueueRef.current.running || generatingTarget) return;
+    videoQueueRef.current.running = true;
+    videoQueueRef.current.paused = false;
+    const skipWallet = jobs.length > 1;
+    try {
+      if (skipWallet) {
+        const usd = jobs.reduce((sum, item) => sum + estimateGeminiVeoVideoUsd(item.generatedDuration) * veoResolutionMultiplier(item.resolution), 0);
+        let wallet: WalletStatusResponse = { configured: false, account: null, recentEntries: [], recentEntriesTruncated: false, topupPackages: [] };
+        try {
+          const response = await fetch("/api/billing/wallet?limit=8", { credentials: "same-origin", cache: "no-store" });
+          if (response.ok) wallet = await response.json() as WalletStatusResponse;
+        } catch { /* el diálogo sigue mostrando el máximo */ }
+        const estimatedCostMicros = Math.ceil(usd * 1_000_000);
+        const decision = await requestWalletCostDecision({
+          id: `cine-video:${Date.now()}`,
+          label: `Generar ${jobs.length} vídeos de Cine`,
+          route: "/api/gemini/video",
+          category: "video",
+          estimatedCostMicros,
+          reserveMicros: Math.max(1_000, Math.ceil(estimatedCostMicros * 1.15)),
+          tone: "strong",
+          wallet,
+          detailLines: [
+            ...jobs.map((item) => `${item.title} · segmento ${item.segmentIndex + 1}/${item.segmentCount} · ${item.generatedDuration} s`),
+            "Cada vídeo se reserva al empezar. Si uno falla, el lote se detiene y no se reintenta.",
+          ],
+          confirmLabel: "Generar",
+          requireExplicitConfirm: true,
+        });
+        if (!decision.allowed) {
+          setGenerationMessage(decision.reason === "cancelled" ? "Generación cancelada." : "Saldo insuficiente para el lote.");
+          return;
+        }
+      }
+      const result = await runCineVideoQueue(jobs, {
+        paused: () => videoQueueRef.current.paused,
+        generate: async (job) => {
+          const current = viewRef.current.scenes.find((item) => item.id === job.sceneId);
+          if (!current) return { error: "Ese plano ya no está en este capítulo." };
+          if (current.video?.approvedVideoAssetId) return { output: current.video.approvedVideoAssetId };
+          const ok = await generateSceneVideo(current, { job, skipWallet, correction, quiet: true });
+          return ok ? { output: job.sceneId } : { error: "La generación se ha detenido." };
+        },
+      });
+      if (result.stopped) setGenerationMessage(result.stopped);
+      else setGenerationMessage("Tomas generadas. La aprobación sigue siendo del director.");
+    } finally {
+      videoQueueRef.current.running = false;
+    }
+  }, [generateSceneVideo, generatingTarget]);
 
   const runAnalysis = async () => {
     const source = script.trim();
@@ -2155,7 +2271,10 @@ export function CineStudio({
                   ...(patch.characters ? { characters: patch.characters } : {}),
                   ...(patch.backgroundId ? { backgroundId: patch.backgroundId } : {}),
                   ...(patch.propIds ? { propIds: patch.propIds } : {}),
-                  ...(patch.motion ? { motion: patch.motion } : {}),
+                  ...(patch.motion ? {
+                    motion: patch.motion,
+                    ...(scene.video?.videoAssetId && scene.motion?.confirmedFingerprint && patch.motion.fingerprint !== scene.motion.confirmedFingerprint ? { videoOutdated: true } : {}),
+                  } : {}),
                   document: patch.placeLocked || patch.castLocked ? { ...scene.document, ...(patch.placeLocked ? { placeLocked: true } : {}), ...(patch.castLocked ? { castLocked: true } : {}) } : scene.document,
                 } : scene),
               }))}
@@ -2174,11 +2293,37 @@ export function CineStudio({
           ) : null}
           {cinematicTab === "output" ? (
             <CinematicVideo
+              title={readActiveCineChapter(safeData)?.title || "Vídeo"}
               scenes={safeData.scenes}
               generatingTarget={generatingTarget}
-              message={generationMessage}
-              onGenerate={(scene) => void generateSceneVideo(scene)}
-              onPrepare={(scene) => mutations.prepareVideo(scene.id)}
+              message={generationMessage || videoPrepareSummary}
+              onGenerateJobs={(jobs, correction) => void generateVideoJobs(jobs, correction)}
+              onPrepare={prepareAllVideoPlans}
+              onPause={() => { videoQueueRef.current.paused = true; }}
+              onApprove={(scene) => mutations.commit((draft) => ({
+                ...draft,
+                scenes: draft.scenes.map((item) => item.id !== scene.id || !item.video?.videoAssetId ? item : {
+                  ...item,
+                  videoOutdated: false,
+                  approvals: { ...item.approvals, video: "approved" },
+                  video: { ...item.video, approvedVideoAssetId: item.video.videoAssetId, approvedVideoS3Key: item.video.videoS3Key },
+                  videoSegments: item.videoSegments?.map((segment) => segment.videoAssetId ? { ...segment, approvedVideoAssetId: segment.videoAssetId, approvedVideoS3Key: segment.videoS3Key } : segment),
+                }),
+              }))}
+              onRestore={(scene, assetId) => mutations.commit((draft) => ({
+                ...draft,
+                scenes: draft.scenes.map((item) => item.id !== scene.id || !item.video ? item : {
+                  ...item,
+                  video: { ...item.video, videoAssetId: assetId, videoUrl: assetId },
+                }),
+              }))}
+              onDeleteVersion={(scene, assetId) => mutations.commit((draft) => ({
+                ...draft,
+                scenes: draft.scenes.map((item) => item.id !== scene.id || !item.video ? item : {
+                  ...item,
+                  video: { ...item.video, versions: (item.video.versions ?? []).filter((version) => version.assetId !== assetId) },
+                }),
+              }))}
             />
           ) : null}
           {cinematicTab ? null : activeTab === "direction" ? (

@@ -22,11 +22,11 @@ function sleep(ms: number): Promise<void> {
 export async function requestGeneratedVideo(
   apiPath: string,
   body: unknown,
-  options?: { intervalMs?: number; timeoutMs?: number },
+  options?: { intervalMs?: number; timeoutMs?: number; headers?: HeadersInit },
 ): Promise<GeneratedVideoResponse> {
   const startRes = await fetch(apiPath, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...Object.fromEntries(new Headers(options?.headers).entries()) },
     body: JSON.stringify(body),
   });
   const started = (await startRes.json().catch(() => ({}))) as GeneratedVideoResponse;

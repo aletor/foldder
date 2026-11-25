@@ -272,3 +272,14 @@
 .cine-ux .cine-motion-track b { font-size: 11px; font-weight: 500; color: var(--muted); }
 .cine-ux .cine-motion-track span { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cine-ux .cine-motion pre { white-space: pre-wrap; margin: 8px 0 0; }
+.cine-ux .cine-video { display: grid; gap: 20px; }
+.cine-ux .cine-video-gallery { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.cine-ux .cine-video-card { display: grid; gap: 8px; padding: 0; background: transparent; border: 0; color: inherit; text-align: left; }
+.cine-ux .cine-video-card img, .cine-ux .cine-video-stage video, .cine-ux .cine-video-stage > img { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000; }
+.cine-ux .cine-video-card .meta { display: grid; grid-template-columns: auto auto 1fr; gap: 8px; align-items: baseline; }
+.cine-ux .cine-video-card .meta i { grid-column: 1 / -1; font-style: normal; color: var(--muted); font-size: 12px; }
+.cine-ux .cine-video-card.on img { outline: 1px solid var(--accent); }
+.cine-ux .cine-video-stage { display: grid; gap: 12px; }
+.cine-ux .cine-video-stage h2 { margin: 0; font-family: Helvetica, Arial, sans-serif; font-size: 22px; font-weight: 500; }
+@media (max-width: 1100px) { .cine-ux .cine-video-gallery { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .cine-ux .cine-video-gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

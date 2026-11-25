@@ -599,6 +599,11 @@ export type CineVideoPlan = {
   generatedAt?: string;
   /** Duración que aceptó el modelo. Distinta de `durationSeconds`, que sigue siendo la editorial. */
   generatedDurationSeconds?: number;
+  /** Recorte no destructivo dentro del archivo generado. No reescribe el plano. */
+  inPointSeconds?: number;
+  outPointSeconds?: number;
+  segmentIndex?: number;
+  segmentCount?: number;
   versions?: CineAssetVersion[];
   errorMessage?: string;
   missingFrames?: Array<"single" | "start" | "end">;
@@ -1451,6 +1456,10 @@ function normalizeVideoPlan(raw: unknown): CineVideoPlan {
     ...(row as CineVideoPlan),
     ...(versions ? { versions } : {}),
     ...(generatedDurationSeconds !== undefined ? { generatedDurationSeconds } : {}),
+    ...(typeof row.inPointSeconds === "number" ? { inPointSeconds: row.inPointSeconds } : {}),
+    ...(typeof row.outPointSeconds === "number" ? { outPointSeconds: row.outPointSeconds } : {}),
+    ...(typeof row.segmentIndex === "number" ? { segmentIndex: row.segmentIndex } : {}),
+    ...(typeof row.segmentCount === "number" ? { segmentCount: row.segmentCount } : {}),
   };
 }
 
