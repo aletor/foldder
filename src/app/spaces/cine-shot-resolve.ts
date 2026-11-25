@@ -16,11 +16,12 @@ export function wardrobeForFrame(value?: string): string | undefined {
   return text || undefined;
 }
 
-export function charactersOnCamera(scene: CineScene, cast: CineCharacter[]): string[] {
+export function charactersOnCamera(scene: CineScene, cast: CineCharacter[], options?: { strict?: boolean }): string[] {
   const camera = fold(presentNames([scene.shot.action, scene.document?.framing].filter(Boolean).join(" ")));
   const voice = fold(scene.voiceOver || "");
   const raw = fold([scene.shot.action, scene.document?.framing, scene.voiceOver].filter(Boolean).join(" "));
   const named = cast.filter((person) => camera.includes(fold(person.name))).map((person) => person.id);
+  if (options?.strict) return named.length ? named : scene.characters;
   const manual = scene.characters.filter((id) => {
     const person = cast.find((item) => item.id === id);
     if (!person) return false;

@@ -4,7 +4,7 @@ import { createLibraryEntity, importLibraryImages, updateLibraryEntity } from ".
 import { chooseCineSeriesProduction } from "./cine-series-setup";
 import { createCineChapter } from "./cine-chapters";
 import { createEmptyCineNodeData, normalizeCineData, type CineNodeData, type CineScene, type CineShot } from "./cine-types";
-import { applyStoryboardDirection, planChapterStoryboard, proposeFrameSlots, shotReadyForVideo, storyboardExportShots, storyboardJobs } from "./cine-storyboard";
+import { applyStoryboardDirection, planChapterStoryboard, proposeFrameSlots, shotReadyForVideo, storyboardDecisions, storyboardExportShots, storyboardJobs } from "./cine-storyboard";
 import { storyboardPdfBytes, storyboardZipBytes } from "./cine-storyboard-export";
 import { CINE_CAMERA_MOVEMENT_LABELS, CINE_SHOT_LABELS } from "./cine-types";
 
@@ -210,6 +210,55 @@ describe("storyboard direction for Primeiro día de Brais", () => {
     const zip = await storyboardZipBytes(shots, []);
     expect(zip.byteLength).toBeGreaterThan(32);
     const plan = planChapterStoryboard(directed, directed.chapters![0]!.scenes);
-    expect(plan.frameCount).toBeGreaterThan(8);
+    expect(plan.frameCount).toBe(17);
+  });
+
+  it("prepares an already imported chapter and keeps a manual choice", () => {
+    let data = braisChapter();
+    data = updateLibraryEntity(data, "character", "brais", { wardrobe: "Camisa mostaza. Acreditación: Brais, técnico." });
+    data = createLibraryEntity(data, "location", "Interior 7", "facade").data;
+    data = updateLibraryEntity(data, "location", "facade", { type: "exterior", description: "Fachada del edificio" });
+    const chapter = data.chapters![0]!;
+    data = {
+      ...data,
+      chapters: [{
+        ...chapter,
+        scenes: chapter.scenes.map((scene, index) => {
+          if (index === 0) {
+            return { ...scene, characters: ["lara", "xose"], backgroundId: "facade", frames: { single: { id: "bad", role: "single" as const, prompt: "", status: "generated" as const, imageAssetId: "https://cdn.example/realistic.jpg" } } };
+          }
+          if (index === 1) {
+            return { ...scene, characters: ["lara", "brais"], backgroundId: "facade", document: { ...scene.document, framing: "Plano entero desde la posición de Lara, como si miráramos con ella." } };
+          }
+          if (index === 7) {
+            return { ...scene, backgroundId: "office", document: { ...scene.document, placeLocked: true } };
+          }
+          return { ...scene, backgroundId: undefined };
+        }),
+      }],
+    };
+    const directed = applyStoryboardDirection(data, "chapter_1");
+    const shots = directed.chapters![0]!.scenes;
+    expect(shots.map((scene) => scene.durationSeconds)).toEqual([6, 6, 6, 12, 10, 8, 5, 7]);
+    expect(shots[0]?.characters).toEqual(["lara"]);
+    expect(shots[1]?.characters).toEqual(["brais"]);
+    expect(shots[2]?.characters.sort()).toEqual(["brais", "lara"]);
+    expect(shots.every((scene) => !scene.characters.includes("xose"))).toBe(true);
+    expect(shots.every((scene) => scene.backgroundId !== "facade")).toBe(true);
+    expect(shots[7]?.backgroundId).toBe("office");
+    expect(shots[7]?.document?.placeLocked).toBe(true);
+    expect(shots[1]?.referencePlan?.some((pick) => String(pick.assetId).includes("realistic"))).toBe(false);
+    expect(shots[0]?.frames.single?.imageAssetId).toBe("https://cdn.example/realistic.jpg");
+    const prompt = shots[1]?.frames.single?.prompt || shots[1]?.frames.start?.prompt || "";
+    expect(prompt).not.toMatch(/Acreditación|Naturalistic realistic/);
+    expect(prompt).toContain("Camisa mostaza");
+    const open = {
+      ...directed,
+      chapters: [{
+        ...directed.chapters![0]!,
+        scenes: shots.map((scene) => ({ ...scene, backgroundId: undefined, document: { ...scene.document, placeLocked: undefined } })),
+      }],
+    };
+    expect(storyboardDecisions(open, open.chapters![0]!.scenes).find((item) => item.id === "place")?.sceneIds).toHaveLength(8);
   });
 });

@@ -107,7 +107,7 @@ import { CineProductionChoice } from "./cine/CineProductionChoice";
 import { CineSeriesStudio } from "./cine/CineSeriesStudio";
 import { CinematicStoryboard, CinematicVideo } from "./cine/CinematicProduction";
 import { assembleCineFrameRequest, artDirectionFromReferences } from "./cine-frame-request";
-import { referenceLoaded, referenceStorageKey } from "./cine-shot-resolve";
+import { referenceIsDirectFile, referenceLoaded, referenceStorageKey } from "./cine-shot-resolve";
 import { applyStoryboardDirection, storyboardJobBlocked, toggleStoryboardReference, type StoryboardJob } from "./cine-storyboard";
 import { moveCompositionPanel } from "./cine-composition";
 import { chooseCineSeriesProduction, commitCineIndividualProduction, convertCineIndividualToSeries } from "./cine-series-setup";
@@ -384,6 +384,20 @@ function isDirectGeminiReference(src?: string): src is string {
   if (src.startsWith("data:image/")) return true;
   if (src.startsWith("blob:")) return false;
   return /^https?:\/\//i.test(src) && !resolveCineS3Key(src);
+}
+
+async function referenceFileIsReadable(assetId?: string, s3Key?: string): Promise<boolean> {
+  if (assetId?.startsWith("data:image/") && assetId.length > 64) return true;
+  const key = referenceStorageKey(assetId, s3Key);
+  if (!key) return referenceIsDirectFile(assetId);
+  try {
+    const response = await fetch(`/api/spaces/s3-file?key=${encodeURIComponent(key)}&stream=1`, { credentials: "same-origin" });
+    if (!response.ok || !(response.headers.get("content-type") || "").startsWith("image/")) return false;
+    const blob = await response.blob();
+    return blob.size > 32;
+  } catch {
+    return false;
+  }
 }
 
 function resolveCineVideoPlaybackUrl(src?: string, s3Key?: string): string | undefined {
@@ -1497,15 +1511,30 @@ export function CineStudio({
         setGenerationMessage(`La imagen de ${missingFile.label} se ve en Cine, pero no se ha podido preparar el archivo para el modelo. Elige otra referencia de ${missingFile.label}. No se ha hecho ninguna llamada de pago.`);
         return null;
       }
+      const readable = await Promise.all(planned.map(async (item) => ({ item, ok: await referenceFileIsReadable(item.assetId, item.s3Key) })));
+      const unreadable = readable.find((row) => row.item.required && !row.ok);
+      if (unreadable) {
+        setGenerationMessage(`El archivo de ${unreadable.item.label} no se ha podido leer desde el almacenamiento. Elige otra imagen de ${unreadable.item.label}. No se ha hecho ninguna llamada de pago.`);
+        return null;
+      }
+      const dropped = readable.filter((row) => !row.item.required && !row.ok).map((row) => row.item.label);
+      const sentImages = planned.length
+        ? readable.filter((row) => row.ok).flatMap((row) => {
+            const key = referenceStorageKey(row.item.assetId, row.item.s3Key);
+            const signed = key ? signedPairs.find((pair) => pair.key === key)?.url : undefined;
+            const direct = isDirectGeminiReference(row.item.assetId) ? row.item.assetId : undefined;
+            const src = signed || direct;
+            return src ? [src] : [];
+          }).filter((src, index, list) => list.indexOf(src) === index).slice(0, 4)
+        : referenceImages;
       if (session.kind === "frame") patchFrameStatus(session, "generating");
       setGeneratingTarget(targetKey);
-      setGenerationMessage("Generando imagen 2K...");
       const sentPrompt = request?.prompt || session.prompt;
-      setGenerationMessage("Confirma el coste para empezar.");
+      setGenerationMessage(dropped.length ? `No se envían ${dropped.join(", ")}. Confirma el coste para empezar.` : "Confirma el coste para empezar.");
       const result = await geminiGenerateWithServerProgress(
         {
           prompt: sentPrompt,
-          images: referenceImages,
+          images: sentImages,
           aspect_ratio: viewRef.current.visualDirection.aspectRatio,
           resolution: "2k",
           model: "flash31",
@@ -2104,7 +2133,21 @@ export function CineStudio({
               }))}
               onUpdateShot={(sceneId, patch) => mutations.commit((draft) => ({
                 ...draft,
-                scenes: draft.scenes.map((scene) => scene.id === sceneId ? { ...scene, ...patch } : scene),
+                scenes: draft.scenes.map((scene) => scene.id === sceneId ? {
+                  ...scene,
+                  ...(patch.characters ? { characters: patch.characters } : {}),
+                  ...(patch.backgroundId ? { backgroundId: patch.backgroundId } : {}),
+                  ...(patch.propIds ? { propIds: patch.propIds } : {}),
+                  document: patch.placeLocked || patch.castLocked ? { ...scene.document, ...(patch.placeLocked ? { placeLocked: true } : {}), ...(patch.castLocked ? { castLocked: true } : {}) } : scene.document,
+                } : scene),
+              }))}
+              onApplyPlace={(sceneIds, locationId) => mutations.commit((draft) => ({
+                ...draft,
+                scenes: draft.scenes.map((scene) => sceneIds.includes(scene.id) ? {
+                  ...scene,
+                  backgroundId: locationId,
+                  document: { ...scene.document, placeLocked: true },
+                } : scene),
               }))}
               props={safeData.universe?.props ?? []}
               reusable={safeData.universe?.reusableReferences ?? []}

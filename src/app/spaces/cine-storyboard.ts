@@ -1,6 +1,6 @@
 import { estimateWalletCostForRoute } from "@/lib/wallet-cost-estimates";
 import { libraryMaster } from "./cine-library";
-import { charactersOnCamera, resolveScenePlace, wardrobeForFrame } from "./cine-shot-resolve";
+import { charactersOnCamera, referenceIsDirectFile, referenceStorageKey, resolveScenePlace, wardrobeForFrame } from "./cine-shot-resolve";
 import type {
   CineCharacter,
   CineContinuityLink,
@@ -126,7 +126,8 @@ function momentFrom(scene: CineScene, library: Library, when: "start" | "end"): 
     if (/fuera de cuadro|hacia la izquierda/.test(folded) && when === "start") placement.gaze = "fuera de cuadro";
     if (/aliviad/.test(folded)) placement.expression = "aliviado";
     else if (/sonri/.test(folded)) placement.expression = "sonríe";
-    if (card?.wardrobe) placement.wardrobe = card.wardrobe;
+    const clothes = wardrobeForFrame(card?.wardrobe);
+    if (clothes) placement.wardrobe = clothes;
     return placement.position || placement.gaze || placement.expression || placement.wardrobe ? placement : { characterId: id };
   }).filter((item): item is NonNullable<typeof item> => Boolean(item));
   const props = library.props.flatMap((prop) => {
@@ -415,12 +416,17 @@ function alignScenes(scenes: CineScene[], root: CineNodeData): CineScene[] {
   const library = libraryOf(root);
   let carry: string | undefined;
   return scenes.map((scene) => {
-    const characters = charactersOnCamera(scene, library.characters);
+    const characters = scene.document?.castLocked ? scene.characters : charactersOnCamera(scene, library.characters, { strict: true });
     const draft = { ...scene, characters };
+    const locked = library.locations.find((item) => item.id === scene.backgroundId);
+    const interior = /puesto|oficina|mesa|sentad|pantalla|ventanal/.test(`${draft.shot.action} ${draft.document?.locationZone || ""}`.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase());
+    if (scene.document?.placeLocked && locked && !(interior && (locked.type === "exterior" || locked.type === "natural"))) {
+      if (locked.id) carry = locked.id;
+      return draft;
+    }
     let place = resolveScenePlace(root, draft);
     if (!place && carry) {
       const carried = library.locations.find((item) => item.id === carry);
-      const interior = /puesto|oficina|mesa|sentad|pantalla|ventanal/.test(`${draft.shot.action} ${draft.document?.locationZone || ""}`.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase());
       const exterior = carried?.type === "exterior" || carried?.type === "natural";
       if (carried && interior && !exterior) place = { locationId: carry, zone: draft.document?.locationZone };
     }
@@ -431,6 +437,47 @@ function alignScenes(scenes: CineScene[], root: CineNodeData): CineScene[] {
       document: { ...draft.document, locationZone: place?.zone ?? draft.document?.locationZone },
     };
   });
+}
+
+export type StoryboardDecision = {
+  id: string;
+  label: string;
+  sceneIds: string[];
+};
+
+export function storyboardDecisions(data: CineNodeData, scenes: CineScene[]): StoryboardDecision[] {
+  const library = libraryOf(data);
+  const decisions: StoryboardDecision[] = [];
+  const missingPlace = scenes.filter((scene) => {
+    if (!/puesto|oficina|mesa|sentad|pantalla|ventanal/.test(`${scene.shot.action || ""} ${scene.document?.locationZone || ""}`.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase())) return false;
+    const place = library.locations.find((item) => item.id === scene.backgroundId);
+    if (!place) return true;
+    return place.type === "exterior" || place.type === "natural";
+  });
+  if (missingPlace.length) {
+    decisions.push({
+      id: "place",
+      label: missingPlace.length > 1
+        ? `${missingPlace.length} planos ocurren dentro y comparten la misma decisión de decorado.`
+        : `El plano ${missingPlace[0]?.order} necesita un decorado.`,
+      sceneIds: missingPlace.map((scene) => scene.id),
+    });
+  }
+  const missingIdentity = new Map<string, string[]>();
+  for (const scene of scenes) {
+    for (const id of scene.characters) {
+      const person = library.characters.find((item) => item.id === id);
+      const master = libraryMaster(person);
+      const sendable = referenceIsDirectFile(master.assetId) || Boolean(referenceStorageKey(master.assetId, master.s3Key));
+      if (person && !sendable) {
+        missingIdentity.set(person.name, [...(missingIdentity.get(person.name) ?? []), scene.id]);
+      }
+    }
+  }
+  for (const [name, sceneIds] of missingIdentity) {
+    decisions.push({ id: `identity:${name}`, label: `${name} no tiene una imagen que se pueda enviar.`, sceneIds: [...new Set(sceneIds)] });
+  }
+  return decisions;
 }
 
 export function applyStoryboardDirection(data: CineNodeData, chapterId?: string): CineNodeData {

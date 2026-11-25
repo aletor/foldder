@@ -767,6 +767,10 @@ export type CineShotDocument = {
   angle?: string;
   lens?: string;
   locationZone?: string;
+  /** El usuario eligió este decorado. Preparar no lo sustituye. */
+  placeLocked?: boolean;
+  /** El usuario eligió quién está en cuadro. Preparar no lo reescribe. */
+  castLocked?: boolean;
   expression?: string;
   dialogue?: string;
   speaker?: string;
@@ -1672,6 +1676,8 @@ function normalizeShotDocument(raw: unknown): CineShotDocument {
     angle: text("angle"),
     lens: text("lens"),
     locationZone: text("locationZone"),
+    placeLocked: row.placeLocked === true ? true : undefined,
+    castLocked: row.castLocked === true ? true : undefined,
     expression: text("expression"),
     dialogue: text("dialogue"),
     speaker: text("speaker"),
