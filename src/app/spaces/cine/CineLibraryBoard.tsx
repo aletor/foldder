@@ -194,7 +194,7 @@ export function CineLibraryBoard({
         <div className="row" style={{ position: "relative" }}>
           {items.length ? <input aria-label="Buscar" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar" style={{ background: "transparent", border: 0, borderBottom: "1px solid #252525", width: 140 }} /> : null}
           {items.length ? <button type="button" className="ghost" aria-pressed={selecting} onClick={() => { setSelecting((value) => !value); setPickedIds([]); }}>Seleccionar</button> : null}
-          {visualKind && items.length ? <button type="button" className="ghost" onClick={() => setDensity((value) => value === "compact" ? "normal" : "compact")}>{density === "compact" ? "Densidad normal" : "Densidad compacta"}</button> : null}
+          {visualKind && items.length ? <button type="button" className="icon" aria-label={density === "compact" ? "Miniaturas grandes" : "Miniaturas compactas"} title={density === "compact" ? "Miniaturas grandes" : "Miniaturas compactas"} onClick={() => setDensity((value) => value === "compact" ? "normal" : "compact")}>▦</button> : null}
           <button type="button" className="primary" aria-expanded={addOpen} onClick={() => setAddOpen((value) => !value)}>{section === "characters" ? "Añadir personaje" : section === "locations" ? "Añadir localización" : section === "props" ? "Añadir objeto" : section === "voices" ? "Añadir voz" : "Añadir referencia"}</button>
           {addOpen ? (
             <div className="menu" role="menu">

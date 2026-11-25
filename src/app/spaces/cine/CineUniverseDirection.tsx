@@ -43,8 +43,21 @@ export function CineUniverseDirection({
     <div data-cine-universe-direction>
       <div className="head">
         <h1>Dirección artística</h1>
-        <button type="button" className="primary" onClick={() => fileRef.current?.click()}>Importar referencias</button>
+        <button type="button" className="primary" onClick={() => fileRef.current?.click()}>Añadir referencias</button>
       </div>
+      <div className="mood">
+        {(data.universe?.lookRefs ?? []).slice(0, 6).map((look) => {
+          const image = libraryMaster(look).assetId;
+          const visible = image && /^(https?:|data:|blob:|\/)/.test(image) ? image : undefined;
+          return (
+            <figure key={look.id}>
+              {visible ? <img src={visible} alt="" /> : <span className="missing">Sin imagen</span>}
+              <figcaption>{look.name}</figcaption>
+            </figure>
+          );
+        })}
+      </div>
+      {!(data.universe?.lookRefs ?? []).length ? <p className="note">Añade imágenes o describe la estética. Los selectores técnicos no son la dirección aprobada.</p> : null}
       <label className="block">Descripción artística
         <textarea
           aria-label="Descripción artística"
@@ -83,43 +96,29 @@ export function CineUniverseDirection({
           )}
         </div>
       ))}
-      <div className="controls">
-        <label>Estética
-          <select aria-label="Estilo" value={direction.visualStyle} onChange={(event) => set({ visualStyle: event.target.value as CineVisualStyle })}>
-            {(Object.keys(CINE_VISUAL_STYLE_LABELS) as CineVisualStyle[]).map((style) => <option key={style} value={style}>{CINE_VISUAL_STYLE_LABELS[style]}</option>)}
-          </select>
-        </label>
-        <label>Formato
-          <select aria-label="Formato" value={direction.aspectRatio} onChange={(event) => set({ aspectRatio: event.target.value as CineAspectRatio })}>
-            {ASPECTS.map((aspect) => <option key={aspect}>{aspect}</option>)}
-          </select>
-        </label>
-        <label>Iluminación
-          <select aria-label="Luz" value={direction.lightingStyle} onChange={(event) => set({ lightingStyle: event.target.value as CineLightingStyle })}>
-            {(Object.keys(CINE_LIGHTING_STYLE_LABELS) as CineLightingStyle[]).map((lighting) => <option key={lighting} value={lighting}>{CINE_LIGHTING_STYLE_LABELS[lighting]}</option>)}
-          </select>
-        </label>
-        <label>Color
-          <select aria-label="Color" value={direction.colorGrading} onChange={(event) => set({ colorGrading: event.target.value as CineColorGrading })}>
-            {(Object.keys(CINE_COLOR_GRADING_LABELS) as CineColorGrading[]).map((grading) => <option key={grading} value={grading}>{CINE_COLOR_GRADING_LABELS[grading]}</option>)}
-          </select>
-        </label>
-      </div>
-      <div className="mood">
-        {(data.universe?.lookRefs ?? []).slice(0, 6).map((look) => {
-          const image = libraryMaster(look).assetId;
-          const visible = image && /^(https?:|data:|blob:|\/)/.test(image) ? image : undefined;
-          return (
-            <figure key={look.id}>
-              {visible ? <img src={visible} alt="" /> : <span className="missing">Sin imagen</span>}
-              <figcaption>{look.name}</figcaption>
-            </figure>
-          );
-        })}
-      </div>
-      <details>
-        <summary className="note">Configuración avanzada</summary>
+      <details className="advanced">
+        <summary>Configuración avanzada</summary>
         <div className="controls">
+          <label>Estética
+            <select aria-label="Estilo" value={direction.visualStyle} onChange={(event) => set({ visualStyle: event.target.value as CineVisualStyle })}>
+              {(Object.keys(CINE_VISUAL_STYLE_LABELS) as CineVisualStyle[]).map((style) => <option key={style} value={style}>{CINE_VISUAL_STYLE_LABELS[style]}</option>)}
+            </select>
+          </label>
+          <label>Formato
+            <select aria-label="Formato" value={direction.aspectRatio} onChange={(event) => set({ aspectRatio: event.target.value as CineAspectRatio })}>
+              {ASPECTS.map((aspect) => <option key={aspect}>{aspect}</option>)}
+            </select>
+          </label>
+          <label>Iluminación
+            <select aria-label="Luz" value={direction.lightingStyle} onChange={(event) => set({ lightingStyle: event.target.value as CineLightingStyle })}>
+              {(Object.keys(CINE_LIGHTING_STYLE_LABELS) as CineLightingStyle[]).map((lighting) => <option key={lighting} value={lighting}>{CINE_LIGHTING_STYLE_LABELS[lighting]}</option>)}
+            </select>
+          </label>
+          <label>Color
+            <select aria-label="Color" value={direction.colorGrading} onChange={(event) => set({ colorGrading: event.target.value as CineColorGrading })}>
+              {(Object.keys(CINE_COLOR_GRADING_LABELS) as CineColorGrading[]).map((grading) => <option key={grading} value={grading}>{CINE_COLOR_GRADING_LABELS[grading]}</option>)}
+            </select>
+          </label>
           <label>Cámara
             <input aria-label="Cámara" defaultValue={direction.cameraStyle || ""} onBlur={(event) => set({ cameraStyle: event.target.value })} style={{ height: 32, background: "#111", border: "1px solid #252525", padding: "0 8px" }} />
           </label>

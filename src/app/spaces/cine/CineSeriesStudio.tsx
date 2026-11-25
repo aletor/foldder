@@ -466,9 +466,8 @@ export function CineSeriesStudio({
                     </section>
                   ) : null}
                   <div className="row">
-                    <button type="button" className="primary" onClick={() => scriptFileRef.current?.click()}>Importar guiones</button>
-                    <button type="button" className="ghost" onClick={openUniverseFile}>Importar referencias</button>
-                    {pendingItems.length && !pendingImport ? <button type="button" className="ghost" disabled={analyzingVision} onClick={() => setCompleteOpen(true)}>Completar análisis del universo</button> : null}
+                    <button type="button" className="primary" onClick={() => scriptFileRef.current?.click()}>Importar un documento</button>
+                    {pendingItems.length && !pendingImport ? <button type="button" className="ghost" disabled={analyzingVision} onClick={() => setCompleteOpen(true)}>Completar análisis</button> : null}
                     {pendingImport ? <button type="button" className="ghost" onClick={() => setScreen("import")}>Revisar universo</button> : null}
                     {readingImport ? <p className="note">Leyendo el documento. No se genera ninguna imagen.</p> : null}
                     {importError ? <p className="note">{importError}</p> : null}
