@@ -19,6 +19,7 @@ import { libraryMaster } from "../cine-library";
 import { placeLooksExterior, rankLocations, shotReadsInterior } from "../cine-shot-resolve";
 import { planChapterStoryboard, storyboardCostLabel, storyboardDecisions, storyboardExportShots, storyboardJobs, type StoryboardJob } from "../cine-storyboard";
 import { storyboardPdf, storyboardZip } from "../cine-storyboard-export";
+import { CineGlyph, CineIconButton, CineMenu, CineModal, CineSectionHead } from "./CineDesign";
 
 type Need = "place" | "reference" | "generate" | "review" | "approved" | "generating" | "error";
 type PickerKind = "place" | "character" | "prop";
@@ -155,7 +156,6 @@ export function CinematicStoryboard({
   const [direct, setDirect] = useState(Boolean(startOn));
   const [picker, setPicker] = useState<{ kind: PickerKind; sceneIds: string[] } | null>(startPicker ? { kind: startPicker, sceneIds: startOn ? [startOn] : [] } : null);
   const [exceptions, setExceptions] = useState(startExceptions);
-  const [exportOpen, setExportOpen] = useState(false);
   const [details, setDetails] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [briefing, setBriefing] = useState(false);
@@ -252,13 +252,13 @@ export function CinematicStoryboard({
       {direct && scene ? (
         <>
           <header className="direction-bar">
-            <button type="button" className="ghost" onClick={() => { setDirect(false); setPicker(null); }}>Storyboard</button>
-            <h2>Plano {scene.order} <span>de {visible.length}</span></h2>
+            <button type="button" className="text-btn" onClick={() => { setDirect(false); setPicker(null); }}>Storyboard</button>
+            <h2>Plano {scene.order}<span> / {visible.length}</span></h2>
             <strong>{shotTitle(scene)}</strong>
             <span className="note">{scene.durationSeconds ?? scene.shot.durationSeconds ?? "—"} s · {NEED_LABEL[need]}</span>
             <span className="spacer" />
-            <button type="button" className="icon" aria-label="Plano anterior" disabled={index <= 0} onClick={() => go(-1)}>←</button>
-            <button type="button" className="icon" aria-label="Plano siguiente" disabled={index >= visible.length - 1} onClick={() => go(1)}>→</button>
+            <CineIconButton label="Plano anterior" disabled={index <= 0} onClick={() => go(-1)}>←</CineIconButton>
+            <CineIconButton label="Plano siguiente" disabled={index >= visible.length - 1} onClick={() => go(1)}>→</CineIconButton>
           </header>
           <div className="direction-body">
             <div className="viewer">
@@ -330,32 +330,33 @@ export function CinematicStoryboard({
       ) : (
         <>
           <header className="board-bar">
-            <p className="note">{counts.approved} {counts.approved === 1 ? "aprobado" : "aprobados"} · {counts.review} por revisar · {counts.ready} por generar{counts.blocked ? ` · ${counts.blocked} con incidencia` : ""}</p>
-            <div className="filters">
-              <button type="button" aria-current={!list ? "page" : undefined} onClick={() => setList(false)}>Galería</button>
-              <button type="button" aria-current={list ? "page" : undefined} onClick={() => setList(true)}>Lista</button>
-              <select aria-label="Tamaño de miniaturas" className="plain" value={density} onChange={(event) => setDensity(event.target.value as typeof density)}>
-                <option value="2">Grande</option>
-                <option value="3">Media</option>
-                <option value="4">Pequeña</option>
-                <option value="compact">Compacta</option>
-              </select>
-              <select aria-label="Filtrar por estado" className="plain" value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)}>
-                <option value="all">Todos</option>
-                <option value="place">Falta decorado</option>
-                <option value="reference">Falta referencia</option>
-                <option value="generate">Por generar</option>
-                <option value="review">Por aprobar</option>
-                <option value="approved">Aprobados</option>
-              </select>
-              <button type="button" aria-current={selecting ? "page" : undefined} onClick={() => { setSelecting((value) => !value); setPicked([]); }}>Seleccionar</button>
-            </div>
+            <p className="note">{counts.approved} aprobados · {counts.review} por revisar · {counts.ready} por generar{counts.blocked ? ` · ${counts.blocked} con incidencia` : ""}</p>
             <span className="spacer" />
-            <div className="export">
-              <button type="button" className="ghost" aria-expanded={exportOpen} onClick={() => setExportOpen((value) => !value)}>Exportar</button>
-              {exportOpen ? <div className="export-menu" role="menu"><button type="button" onClick={() => { setExportOpen(false); void download("compact"); }}>PDF</button><button type="button" onClick={() => { setExportOpen(false); void download("detailed"); }}>PDF plano</button><button type="button" onClick={() => { setExportOpen(false); void download("zip"); }}>ZIP</button></div> : null}
-            </div>
-            <button type="button" className="ghost" onClick={() => onPrepare?.()}>Preparar</button>
+            <CineIconButton label={list ? "Ver galería" : "Ver lista"} pressed={list} onClick={() => setList((value) => !value)}>
+              <CineGlyph name={list ? "grid" : "density"} />
+            </CineIconButton>
+            <CineIconButton
+              label={density === "compact" ? "Miniaturas grandes" : density === "2" ? "Miniaturas medias" : density === "3" ? "Miniaturas pequeñas" : "Miniaturas compactas"}
+              onClick={() => setDensity((value) => value === "2" ? "3" : value === "3" ? "4" : value === "4" ? "compact" : "2")}
+            >
+              <CineGlyph name="density" />
+            </CineIconButton>
+            <CineMenu label="Filtrar">
+              {(["all", "place", "reference", "generate", "review", "approved"] as const).map((value) => (
+                <button type="button" key={value} onClick={() => setFilter(value)}>
+                  {value === "all" ? "Todos" : value === "place" ? "Falta decorado" : value === "reference" ? "Falta referencia" : value === "generate" ? "Por generar" : value === "review" ? "Por aprobar" : "Aprobados"}
+                </button>
+              ))}
+            </CineMenu>
+            <CineIconButton label="Seleccionar" pressed={selecting} onClick={() => { setSelecting((value) => !value); setPicked([]); }}>
+              <CineGlyph name="select" />
+            </CineIconButton>
+            <CineMenu label="Más acciones">
+              <button type="button" onClick={() => onPrepare?.()}>Preparar storyboard</button>
+              <button type="button" onClick={() => void download("compact")}>Exportar PDF</button>
+              <button type="button" onClick={() => void download("detailed")}>Exportar PDF plano</button>
+              <button type="button" onClick={() => void download("zip")}>Exportar ZIP</button>
+            </CineMenu>
             <button type="button" className="primary" onClick={primaryAction}>{primaryLabel}</button>
           </header>
           {picked.length ? <div className="row"><span className="note">{picked.length} seleccionados</span><button type="button" className="ghost" onClick={() => { const ready = visible.filter((item) => picked.includes(item.id) && needs.get(item.id) === "review"); const skipped = picked.length - ready.length; if (onApproveMany) onApproveMany(ready.map((item) => item.id)); else ready.forEach((item) => onApprove(item, primary(item))); setNote(skipped ? `${skipped} no están pendientes de aprobación y no se han aprobado.` : "Fotogramas aprobados."); }}>Aprobar</button><button type="button" className="ghost" onClick={() => setBriefing(true)}>Generar</button>{onArchive ? <button type="button" className="ghost" onClick={() => { onArchive(picked); setPicked([]); }}>Archivar</button> : null}</div> : null}
@@ -415,23 +416,21 @@ export function CinematicStoryboard({
           ) : null}
         </div>
       ) : null}
-      {zoom ? <div className="dialog" role="dialog" aria-label="Imagen ampliada" onClick={() => setZoom(null)}><img src={zoom} alt="Imagen ampliada" /></div> : null}
+      {zoom ? <CineModal label="Imagen ampliada" onClose={() => setZoom(null)}><img src={zoom} alt="Imagen ampliada" /></CineModal> : null}
       {briefing ? (
-        <div className="dialog" role="dialog" aria-label="Generar storyboard">
-          <article>
-            <h2>Generar</h2>
-            <p className="note">{visible.length} planos · {seconds} s</p>
-            <p className="note">{storyboardCostLabel(plan.frameCount)}</p>
-            <p className="note">Un fotograma sin aprobar no se usa como continuidad. Cada imagen pide confirmación. Si una falla, no se reintenta.</p>
-            <div className="row">
-              <button type="button" className="ghost" onClick={() => setBriefing(false)}>Cerrar</button>
-              {generatingTarget ? <button type="button" className="ghost" onClick={onPause}>Pausar</button> : null}
-              <button type="button" className="ghost" disabled={!scene} onClick={() => { if (!scene) return; setBriefing(false); run(storyboardJobs(visible, { kind: "shot", sceneId: scene.id })); }}>Este plano</button>
-              <button type="button" className="ghost" disabled={!picked.length} onClick={() => { setBriefing(false); run(storyboardJobs(visible, { kind: "selection", sceneIds: picked })); }}>Selección</button>
-              <button type="button" className="primary" onClick={() => { setBriefing(false); run(storyboardJobs(visible, { kind: "pending" })); }}>Pendientes</button>
-            </div>
-          </article>
-        </div>
+        <CineModal label="Generar storyboard" onClose={() => setBriefing(false)}>
+          <h2>Generar</h2>
+          <p className="note">{visible.length} planos · {seconds} s</p>
+          <p className="note">{storyboardCostLabel(plan.frameCount)}</p>
+          <p className="note">Un fotograma sin aprobar no se usa como continuidad. Cada imagen pide confirmación. Si una falla, no se reintenta.</p>
+          <div className="row">
+            <button type="button" className="ghost" onClick={() => setBriefing(false)}>Cerrar</button>
+            {generatingTarget ? <button type="button" className="ghost" onClick={onPause}>Pausar</button> : null}
+            <button type="button" className="ghost" disabled={!scene} onClick={() => { if (!scene) return; setBriefing(false); run(storyboardJobs(visible, { kind: "shot", sceneId: scene.id })); }}>Este plano</button>
+            <button type="button" className="ghost" disabled={!picked.length} onClick={() => { setBriefing(false); run(storyboardJobs(visible, { kind: "selection", sceneIds: picked })); }}>Selección</button>
+            <button type="button" className="primary" onClick={() => { setBriefing(false); run(storyboardJobs(visible, { kind: "pending" })); }}>Pendientes</button>
+          </div>
+        </CineModal>
       ) : null}
     </div>
   );
@@ -457,10 +456,10 @@ export function CinematicVideo({
   if (!scenes.length) return <p className="note">Todavía no hay planos de vídeo.</p>;
   return (
     <div>
-      <div className="head">
-        <p className="note">Cada toma corresponde a su plano.</p>
-        <button type="button" className="primary" disabled={Boolean(generatingTarget)} onClick={() => scenes.forEach((item) => { if (!item.video?.videoAssetId) onPrepare(item); })}>Preparar vídeos pendientes</button>
-      </div>
+      <CineSectionHead title="Vídeo">
+        <button type="button" className="primary" disabled={Boolean(generatingTarget)} onClick={() => scenes.forEach((item) => { if (!item.video?.videoAssetId) onPrepare(item); })}>Preparar pendientes</button>
+      </CineSectionHead>
+      <p className="note">Cada toma corresponde a su plano. Las funciones de animatic no están activas.</p>
       {message ? <p className="note">{message}</p> : null}
       <div className="board d-4">
         {scenes.map((item) => {

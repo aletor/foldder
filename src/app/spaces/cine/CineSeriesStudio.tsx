@@ -100,7 +100,6 @@ export function CineSeriesStudio({
   const [seriesDescription, setSeriesDescription] = useState(data.seriesDescription || "");
   const [saveLabel, setSaveLabel] = useState("");
   const [chapterTitle, setChapterTitle] = useState(active?.title || "");
-  const [menu, setMenu] = useState(false);
   const [deleteChapterId, setDeleteChapterId] = useState<string | null>(null);
   const [revertOpen, setRevertOpen] = useState(false);
   const [importError, setImportError] = useState("");
@@ -161,7 +160,6 @@ export function CineSeriesStudio({
     const chapter = chapters.find((item) => item.id === id);
     setChapterSurface(chapter?.approvals.planning === "approved" && chapter.scenes.length ? "storyboard" : "script");
     setScreen("chapter");
-    setMenu(false);
   };
   const openUniverseFile = () => universeFileRef.current?.click();
   const readScriptFiles = async (list: FileList | null) => {
@@ -485,21 +483,18 @@ export function CineSeriesStudio({
                   <input aria-label="Nombre del capítulo" data-cine-chapter-title value={chapterTitle} onChange={(event) => setChapterTitle(event.target.value)} onBlur={commitChapterTitle} style={{ background: "transparent", border: 0, fontFamily: '"Passion One", sans-serif', fontSize: 36, width: "100%" }} />
                   <p data-cine-chapter-status>{active.scenes.length ? `${chapterProgress(active).shots} planos · ${chapterProgress(active).duration} s · ${chapterPhaseLabel(active)}` : chapterPhaseLabel(active)}</p>
                 </div>
-                <button type="button" className="ghost" aria-label="Acciones del capítulo" aria-expanded={menu} onClick={() => setMenu((value) => !value)}>Acciones</button>
-                {menu ? (
-                  <div className="menu" role="menu">
-                    <button type="button" onClick={() => { setMenu(false); document.querySelector<HTMLInputElement>("[data-cine-chapter-title]")?.focus(); }}>Renombrar</button>
-                    <button type="button" onClick={() => onChange(reorderCineChapters(data, active.id, -1))}>Subir</button>
-                    <button type="button" onClick={() => onChange(reorderCineChapters(data, active.id, 1))}>Bajar</button>
-                    <button type="button" onClick={() => onChange(duplicateCineChapter(data, active.id))}>Duplicar</button>
-                    <button type="button" onClick={() => onChange(duplicateCineChapter(data, active.id, { copyMedia: true }))}>Duplicar con imágenes y vídeos</button>
-                    <button type="button" onClick={() => onChange(approveChapterLevel(data, active.id, "planning"))}>Aprobar planificación</button>
-                    <button type="button" onClick={() => onChange(approveChapterLevel(data, active.id, "frames"))}>Aprobar fotogramas</button>
-                    <button type="button" onClick={() => onChange(approveChapterLevel(data, active.id, "video"))}>Aprobar vídeo</button>
-                    {active.planArchive?.length ? <button type="button" onClick={() => onChange(restoreChapterPlan(data, active.id))}>Recuperar planificación</button> : null}
-                    <button type="button" className="danger" onClick={() => { setMenu(false); setDeleteChapterId(active.id); }}>Eliminar</button>
-                  </div>
-                ) : null}
+                <CineMenu label="Acciones del capítulo">
+                  <button type="button" onClick={() => document.querySelector<HTMLInputElement>("[data-cine-chapter-title]")?.focus()}>Renombrar</button>
+                  <button type="button" onClick={() => onChange(reorderCineChapters(data, active.id, -1))}>Subir</button>
+                  <button type="button" onClick={() => onChange(reorderCineChapters(data, active.id, 1))}>Bajar</button>
+                  <button type="button" onClick={() => onChange(duplicateCineChapter(data, active.id))}>Duplicar</button>
+                  <button type="button" onClick={() => onChange(duplicateCineChapter(data, active.id, { copyMedia: true }))}>Duplicar con imágenes y vídeos</button>
+                  <button type="button" onClick={() => onChange(approveChapterLevel(data, active.id, "planning"))}>Aprobar planificación</button>
+                  <button type="button" onClick={() => onChange(approveChapterLevel(data, active.id, "frames"))}>Aprobar fotogramas</button>
+                  <button type="button" onClick={() => onChange(approveChapterLevel(data, active.id, "video"))}>Aprobar vídeo</button>
+                  {active.planArchive?.length ? <button type="button" onClick={() => onChange(restoreChapterPlan(data, active.id))}>Recuperar planificación</button> : null}
+                  <button type="button" className="danger" onClick={() => setDeleteChapterId(active.id)}>Eliminar</button>
+                </CineMenu>
               </div>
               <div className="subnav" role="tablist">
                 <button type="button" aria-current={chapterSurface === "script" ? "page" : undefined} onClick={() => setChapterSurface("script")}>Guion</button>

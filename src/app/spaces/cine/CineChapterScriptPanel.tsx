@@ -21,6 +21,7 @@ import { readProductionDocument } from "../cine-script-structure";
 import { applyStoryboardDirection } from "../cine-storyboard";
 import { readActiveCineChapter, type CineNodeData, type CineScriptDocument } from "../cine-types";
 import { libraryMaster, type LibraryGenerateRequest } from "../cine-library";
+import { CineEmpty, CineSectionHead } from "./CineDesign";
 
 function readFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -159,8 +160,11 @@ export function ScriptProposalPicker({
   });
   return (
     <div data-cine-script-review>
-      <p className="note">{read.chapters.length} capítulos · {read.proposals.length} propuestas. Elige una versión por capítulo. Las demás se conservan.</p>
-      <label className="note"><input type="checkbox" checked={alternatives} onChange={(event) => setAlternatives(event.target.checked)} /> Producir varias alternativas del mismo capítulo</label>
+      <CineSectionHead title="Propuestas de guion">
+        <button type="button" className="primary" disabled={!picked.length} onClick={() => onConfirm(picked)}>Crear capítulos</button>
+      </CineSectionHead>
+      <p className="note">{read.chapters.length} capítulos · {read.proposals.length} propuestas. Elige una por capítulo.</p>
+      <label className="note"><input type="checkbox" checked={alternatives} onChange={(event) => setAlternatives(event.target.checked)} /> Producir varias alternativas</label>
       {read.chapters.map((chapter) => (
         <section key={chapter.title} className="proposal-group">
           <h2>{chapter.title}</h2>
@@ -168,20 +172,21 @@ export function ScriptProposalPicker({
             {chapter.proposals.map((proposal) => {
               const thumb = document.compositionPanels?.find((panel) => panel.proposalTitle === proposal.title || panel.page === proposal.storyboardPage)?.assetId;
               return (
-                <button type="button" key={proposal.key} className={picked.includes(proposal.key) ? "proposal on" : "proposal"} aria-pressed={picked.includes(proposal.key)} onClick={() => choose(chapter.title, proposal.key)}>
-                  {thumb ? <img src={thumb} alt="" /> : <span className="missing">Sin viñeta</span>}
-                  <strong>{proposal.title}</strong>
-                  <em>{proposal.shotCount} planos · {proposal.durationSeconds} s{proposal.characters.length ? ` · ${proposal.characters.slice(0, 3).join(", ")}` : ""}</em>
+                <button type="button" key={proposal.key} className={picked.includes(proposal.key) ? "cine-gallery-card on" : "cine-gallery-card"} aria-pressed={picked.includes(proposal.key)} onClick={() => choose(chapter.title, proposal.key)}>
+                  {thumb ? <img src={thumb} alt="" style={{ aspectRatio: "16/9", objectFit: "cover" }} /> : <span className="bare-face">Sin viñeta</span>}
+                  <span className="cine-gallery-meta">
+                    <strong>{proposal.title}</strong>
+                    <em>{proposal.shotCount} planos · {proposal.durationSeconds} s{proposal.characters.length ? ` · ${proposal.characters.slice(0, 3).join(", ")}` : ""}</em>
+                  </span>
                 </button>
               );
             })}
           </div>
         </section>
       ))}
-      {read.sharedNotes ? <details><summary className="note">Instrucciones comunes</summary><p className="note">{read.sharedNotes.slice(0, 1600)}</p></details> : null}
-      {read.postNotes ? <details><summary className="note">Posproducción común</summary><p className="note">{read.postNotes.slice(0, 800)}</p></details> : null}
-      <p className="note">{picked.length ? `Se crearán ${picked.length} capítulos, ${shots} planos y ${seconds} segundos.` : "Ninguna alternativa queda elegida sola."}</p>
-      <button type="button" className="primary" disabled={!picked.length} onClick={() => onConfirm(picked)}>Crear capítulos</button>
+      {read.sharedNotes ? <details className="advanced"><summary>Instrucciones comunes</summary><p className="note">{read.sharedNotes.slice(0, 1600)}</p></details> : null}
+      {read.postNotes ? <details className="advanced"><summary>Posproducción común</summary><p className="note">{read.postNotes.slice(0, 800)}</p></details> : null}
+      <p className="note">{picked.length ? `${picked.length} capítulos · ${shots} planos · ${seconds} s` : "Elige al menos una propuesta."}</p>
     </div>
   );
 }
@@ -226,58 +231,65 @@ export function CineChapterScriptPanel({ data, onChange, onGenerate }: { data: C
     setMessage("Documento conservado. La interpretación espera a que pulses el botón.");
   };
 
+  const attach = () => document.getElementById(`cine-script-file-${chapter.id}`)?.click();
   return (
-    <section className={chapter.scenes.length ? "" : "drop"} aria-label="Guion del capítulo">
-      <div className="row">
-        <button type="button" className="primary" onClick={() => document.getElementById(`cine-script-file-${chapter.id}`)?.click()}>Adjuntar guion</button>
-        <input id={`cine-script-file-${chapter.id}`} className="is-hidden" aria-label="Adjuntar guion" type="file" multiple accept=".pdf,.docx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp" onChange={(event) => void importFiles(event.target.files)} />
-      </div>
+    <section aria-label="Guion del capítulo">
+      <input id={`cine-script-file-${chapter.id}`} className="is-hidden" aria-label="Adjuntar guion" type="file" multiple accept=".pdf,.docx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp" onChange={(event) => void importFiles(event.target.files)} />
       {choosing && activeDocument ? (
         <ScriptProposalPicker document={activeDocument} onConfirm={(keys) => onChange(installSelectedProposals(data, activeDocument, keys, chapter.id))} />
+      ) : !chapter.scenes.length && !chapter.script.text.trim() && !chapter.documents?.length ? (
+        <CineEmpty
+          title="Guion"
+          lead="Adjunta el documento del capítulo o pega el texto. Cine preparará los planos cuando lo indiques."
+          action={<button type="button" className="primary" onClick={attach}>Adjuntar guion</button>}
+          secondary={<button type="button" className="text-btn" onClick={() => document.querySelector<HTMLTextAreaElement>(`[data-cine-script-text="${chapter.id}"]`)?.focus()}>Escribir o pegar</button>}
+        />
       ) : (
-      <details>
-        <summary className="note">{chapter.script.text.trim() ? "Ver o editar el texto original" : "Escribir o pegar el guion"}</summary>
-        <label className="note">Texto del guion
+        <CineSectionHead title="Guion">
+          {chapter.script.scriptMode === "technical" && chapter.scenes.length && chapter.approvals.planning !== "approved" ? (
+            <button type="button" className="primary" onClick={() => onChange(applyStoryboardDirection(approveChapterLevel(data, chapter.id, "planning"), chapter.id))}>Confirmar planificación</button>
+          ) : !chapter.scenes.length && (chapter.script.text.trim() || chapter.documents?.length) ? (
+            <button type="button" className="primary" onClick={() => onChange(interpretChapter(setChapterScriptMode(data, chapter.id, read?.valid ? "technical" : "literary"), chapter.id))}>Preparar planos</button>
+          ) : (
+            <button type="button" className="ghost" onClick={attach}>Adjuntar guion</button>
+          )}
+        </CineSectionHead>
+      )}
+      {!choosing ? (
+        <details className="advanced">
+          <summary>{chapter.script.text.trim() ? "Texto del guion" : "Escribir o pegar el guion"}</summary>
           <textarea
+            data-cine-script-text={chapter.id}
+            className="cine-textarea"
             aria-label="Texto del guion"
             defaultValue={chapter.script.text}
             key={chapter.script.sourceName || chapter.id}
             onBlur={(event) => {
               if (event.target.value !== chapter.script.text) onChange(setChapterScriptText(data, chapter.id, event.target.value));
             }}
-            style={{ display: "block", width: "100%", minHeight: 120, marginTop: 8, background: "#111", border: "1px solid #252525", padding: 8 }}
           />
-        </label>
-      </details>
-      )}
+        </details>
+      ) : null}
       {!choosing && (chapter.script.text.trim() || chapter.documents?.length) && !chapter.scenes.length ? (
-      <div className="row">
-        <p className="note">{read?.valid ? "He encontrado planos numerados, encuadres y tiempos. Puedo respetar esa planificación." : "No hay una planificación audiovisual en el texto. Cine puede proponer los planos."}</p>
-        <button type="button" className="primary" onClick={() => onChange(interpretChapter(setChapterScriptMode(data, chapter.id, read?.valid ? "technical" : "literary"), chapter.id))}>Preparar planos</button>
-        <button type="button" className="ghost" onClick={() => onChange(setChapterScriptMode(data, chapter.id, chapter.script.scriptMode === "technical" ? "literary" : "technical"))}>{chapter.script.scriptMode === "technical" ? "Proponer planos en su lugar" : "Respetar los planos del documento"}</button>
-        {chapter.pendingDocumentId ? (
-          <button type="button" className="text-sm text-amber-100" onClick={() => onChange(acceptPendingDocument(data, chapter.id))}>Usar el documento nuevo</button>
-        ) : null}
-        {chapter.planningReview === "needs_user_match" ? (
-          <button type="button" className="text-sm text-amber-100" onClick={() => onChange(acceptProposedPlan(data, chapter.id))}>Revisar y sustituir la planificación</button>
-        ) : null}
-      </div>
-      ) : !chapter.scenes.length && !choosing ? <p className="note">Cuando haya texto, podrás preparar los planos. Todavía no hace falta elegir cómo interpretarlos.</p> : null}
+        <div className="cine-empty-secondary">
+          <p className="note">{read?.valid ? "Hay planos, encuadres y tiempos en el documento." : "No hay planificación técnica. Cine puede proponer los planos."}</p>
+          <button type="button" className="text-btn" onClick={() => onChange(setChapterScriptMode(data, chapter.id, chapter.script.scriptMode === "technical" ? "literary" : "technical"))}>{chapter.script.scriptMode === "technical" ? "Proponer planos en su lugar" : "Respetar los planos del documento"}</button>
+          {chapter.pendingDocumentId ? <button type="button" className="text-btn" onClick={() => onChange(acceptPendingDocument(data, chapter.id))}>Usar el documento nuevo</button> : null}
+          {chapter.planningReview === "needs_user_match" ? <button type="button" className="text-btn" onClick={() => onChange(acceptProposedPlan(data, chapter.id))}>Sustituir la planificación</button> : null}
+        </div>
+      ) : null}
       {chapter.scenes.length ? (
-      <p className="mt-2 text-sm text-white/55">
-        {chapter.script.scriptMode === "technical" ? "Planificación tomada del documento." : "Planificación propuesta por Cine."}
-        {chapter.script.sourceName ? ` · ${chapter.script.sourceName}` : ""}
-        {` · ${chapter.scenes.length} planos · ${total} s`}
-      </p>
+        <p className="note">
+          {chapter.script.scriptMode === "technical" ? "Planificación del documento" : "Planificación propuesta"}
+          {chapter.script.sourceName ? ` · ${chapter.script.sourceName}` : ""}
+          {` · ${chapter.scenes.length} planos · ${total} s`}
+        </p>
       ) : null}
-      {chapter.script.scriptMode === "technical" && chapter.scenes.length && chapter.approvals.planning !== "approved" ? (
-        <button type="button" className="primary" onClick={() => onChange(applyStoryboardDirection(approveChapterLevel(data, chapter.id, "planning"), chapter.id))}>Confirmar planificación</button>
-      ) : null}
-      {message ? <p className="mt-1 text-sm text-white/45">{message}</p> : null}
-      {chapter.pendingDocumentId ? <p className="mt-1 text-sm text-amber-100/80">Hay un documento nuevo. La planificación aprobada sigue vigente hasta que lo aceptes.</p> : null}
+      {message ? <p className="note">{message}</p> : null}
+      {chapter.pendingDocumentId ? <p className="note">Hay un documento nuevo. La planificación aprobada sigue vigente hasta que lo aceptes.</p> : null}
       {activeDocument?.needsVisualAnalysis ? (
-        <div className="mt-2">
-          <p className="text-sm text-amber-100/80">Hay páginas fotografiadas o sin texto. Lo ilegible queda pendiente y no se inventan planos. La transcripción visual es una operación de pago y no se lanza.</p>
+        <div>
+          <p className="note">Hay páginas fotografiadas o sin texto. La transcripción visual es de pago y no se lanza.</p>
           <label className="ghost">Adjuntar páginas en orden
             <input aria-label="Adjuntar páginas fotografiadas" type="file" accept="image/*" multiple className="is-hidden" onChange={(event) => {
               const files = [...(event.target.files ?? [])];
@@ -292,12 +304,12 @@ export function CineChapterScriptPanel({ data, onChange, onGenerate }: { data: C
           {activeDocument.pages.filter((page) => page.illegible).length ? <p className="note">{activeDocument.pages.filter((page) => page.illegible).length} páginas pendientes de lectura.</p> : null}
         </div>
       ) : null}
-      {chapter.planningReview === "needs_user_match" ? <p className="mt-1 text-sm text-amber-100/80">No se puede emparejar esta versión con la planificación anterior. No se ha sustituido.</p> : null}
+      {chapter.planningReview === "needs_user_match" ? <p className="note">No se puede emparejar esta versión con la planificación anterior.</p> : null}
       {chapter.timing?.length ? (
-        <details>
-          <summary className="note">{chapter.timing.length} avisos de locución</summary>
-          <ul className="mt-2 space-y-1 text-sm text-white/70">
-            {chapter.timing.slice(0, 6).map((issue) => <li key={`${issue.kind}-${issue.shot}-${issue.message}`}>{issue.message}</li>)}
+        <details className="advanced">
+          <summary>{chapter.timing.length} avisos de locución</summary>
+          <ul>
+            {chapter.timing.slice(0, 6).map((issue) => <li key={`${issue.kind}-${issue.shot}-${issue.message}`} className="note">{issue.message}</li>)}
           </ul>
         </details>
       ) : null}
