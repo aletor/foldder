@@ -419,6 +419,36 @@ export type CineUniverse = {
   importProposals?: CineUniverseImportProposal[];
 };
 
+export type CineMotionStatus = "pending" | "prepared" | "review" | "confirmed" | "outdated";
+
+export type CineMotionBeat = {
+  id: string;
+  at: number;
+  duration: number;
+  action: string;
+  gaze?: string;
+  gesture?: string;
+  objectMotion?: string;
+  visualChange?: string;
+  /** Imagen de control de este momento. No dispara generación. */
+  imageAssetId?: string;
+};
+
+export type CineMotionDirection = {
+  status: CineMotionStatus;
+  instruction: string;
+  beats: CineMotionBeat[];
+  cameraType?: CineCameraMovementType;
+  /** Segundos máximos que el proveedor actual acepta en un clip. La toma sigue siendo un solo plano. */
+  segmentLimitSeconds: number;
+  segments: Array<{ start: number; end: number }>;
+  /** El modelo no ejecuta los tiempos de forma determinista: los interpreta en el prompt. */
+  providerNote: string;
+  adaptations: string[];
+  fingerprint: string;
+  confirmedFingerprint?: string;
+};
+
 export type CineShot = {
   shotType:
     | "extreme_wide"
@@ -713,6 +743,8 @@ export type CineScene = {
     controls?: CineFrame[];
   };
   continuity?: CineShotContinuity;
+  /** Dirección temporal del plano. No genera vídeo. */
+  motion?: CineMotionDirection;
   /** Versiones de referencias usadas al producir este plano. No siguen a la maestra si esa cambia. */
   pinnedReferences?: CinePinnedReference[];
   /** Referencias elegidas para generar este plano. El inspector puede quitar las que no son imprescindibles. */
@@ -1321,6 +1353,46 @@ function normalizeShotContinuity(raw: unknown): CineShotContinuity | undefined {
     ...(known ? { link: link as CineShotContinuity["link"] } : {}),
     ...(doubts.length ? { doubts } : {}),
     ...(proposal ? { proposal } : {}),
+  };
+}
+
+function normalizeMotion(raw: unknown): CineMotionDirection | undefined {
+  const row = asRecord(raw);
+  const instruction = asString(row.instruction);
+  const beats = Array.isArray(row.beats) ? row.beats.flatMap((item): CineMotionBeat[] => {
+    const beat = asRecord(item);
+    const action = asString(beat.action);
+    if (!action || typeof beat.at !== "number" || typeof beat.duration !== "number") return [];
+    return [{
+      id: asString(beat.id, makeCineId("cine_motion")),
+      at: beat.at,
+      duration: beat.duration,
+      action,
+      ...(asString(beat.gaze) ? { gaze: asString(beat.gaze) } : {}),
+      ...(asString(beat.gesture) ? { gesture: asString(beat.gesture) } : {}),
+      ...(asString(beat.objectMotion) ? { objectMotion: asString(beat.objectMotion) } : {}),
+      ...(asString(beat.visualChange) ? { visualChange: asString(beat.visualChange) } : {}),
+      ...(asString(beat.imageAssetId) ? { imageAssetId: asString(beat.imageAssetId) } : {}),
+    }];
+  }) : [];
+  if (!instruction && !beats.length) return undefined;
+  const status = asString(row.status);
+  const known = status === "pending" || status === "prepared" || status === "review" || status === "confirmed" || status === "outdated";
+  const segments = Array.isArray(row.segments) ? row.segments.flatMap((item) => {
+    const segment = asRecord(item);
+    return typeof segment.start === "number" && typeof segment.end === "number" ? [{ start: segment.start, end: segment.end }] : [];
+  }) : [];
+  return {
+    status: known ? status as CineMotionStatus : "prepared",
+    instruction,
+    beats,
+    ...(isCineCameraMovementType(row.cameraType) ? { cameraType: row.cameraType } : {}),
+    segmentLimitSeconds: typeof row.segmentLimitSeconds === "number" ? row.segmentLimitSeconds : 8,
+    segments,
+    providerNote: asString(row.providerNote),
+    adaptations: asStringArray(row.adaptations),
+    fingerprint: asString(row.fingerprint),
+    ...(asString(row.confirmedFingerprint) ? { confirmedFingerprint: asString(row.confirmedFingerprint) } : {}),
   };
 }
 
@@ -2019,6 +2091,7 @@ export function normalizeCineData(raw: unknown): CineNodeData {
               : {}),
           },
           ...(normalizeShotContinuity(scene.continuity) ? { continuity: normalizeShotContinuity(scene.continuity) } : {}),
+          ...(normalizeMotion(scene.motion) ? { motion: normalizeMotion(scene.motion) } : {}),
           ...(normalizePinnedReferences(scene.pinnedReferences) ? { pinnedReferences: normalizePinnedReferences(scene.pinnedReferences) } : {}),
           ...(normalizeReferencePlan(scene.referencePlan) ? { referencePlan: normalizeReferencePlan(scene.referencePlan) } : {}),
           ...(normalizeCompositionPanel(scene.compositionPanel) ? { compositionPanel: normalizeCompositionPanel(scene.compositionPanel) } : {}),

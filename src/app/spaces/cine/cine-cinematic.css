@@ -263,3 +263,12 @@
 @media (max-width: 800px) { .cine-ux .choice-grid { grid-template-columns: 1fr; } }
 .cine-ux .dialog img { width: 100%; max-height: 72vh; object-fit: contain; background: #080808; }
 .cine-ux-embed main.stage { padding: 0; }
+.cine-ux .cine-motion { display: grid; gap: 10px; margin: 16px 0; }
+.cine-ux .cine-motion-head { display: flex; align-items: center; justify-content: space-between; }
+.cine-ux .cine-motion-track { position: relative; height: 72px; background: #111; border: 1px solid var(--line); }
+.cine-ux .cine-motion-track > i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--accent); }
+.cine-ux .cine-motion-track button { position: absolute; top: 8px; bottom: 8px; display: grid; align-content: end; padding: 6px; overflow: hidden; text-align: left; background: #1a1a1a; border: 0; color: inherit; }
+.cine-ux .cine-motion-track button.on { outline: 1px solid var(--accent); }
+.cine-ux .cine-motion-track b { font-size: 11px; font-weight: 500; color: var(--muted); }
+.cine-ux .cine-motion-track span { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cine-ux .cine-motion pre { white-space: pre-wrap; margin: 8px 0 0; }

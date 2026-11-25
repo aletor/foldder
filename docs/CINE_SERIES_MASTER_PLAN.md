@@ -11,7 +11,7 @@ No es otro generador de vídeo. Es un estudio de producción: identidad aprobada
 
 ## 1. Cómo usar este documento
 
-Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1 a 7 y la fase 6B están hechas, y su integración también. La Fase 8 no empieza sola. El rediseño visual ya está en el estudio de serie.
+Cada fase posterior se implementa solo cuando se autorice, y solo esa fase. Las fases 1 a 7 y la fase 6B están hechas, y su integración también. La Fase 8 (dirección de movimiento) está en el estudio real. La Fase 9 (generar el vídeo) no empieza sola. El rediseño visual ya está en el estudio de serie.
 
 Las decisiones de producto están cerradas en la sección 12.
 
@@ -376,9 +376,13 @@ Implementada en local. Antes de generar, Cine lee el capítulo entero y propone,
 
 La exportación (PDF compacto, PDF de un plano por página y ZIP) sale del navegador y no gasta créditos. No hay animatic, ni segmentos de vídeo, ni análisis visual de pago de los fotogramas, ni aprobación automática.
 
-### Fase 8 — Animatic
+### Fase 8 — Dirección de movimiento
 
-Reproducir los fotogramas en el orden del capítulo, cada uno durante su duración editorial. Si el plano tiene una locución importada, suena sincronizada. No hay pista de edición, ni cortes, ni render. El montaje definitivo sigue en Video Editor. Cero llamadas de generación.
+Implementada. Dentro de la dirección de cada plano hay un secuenciador proporcional a la duración editorial. Preparar movimiento lee el guion localmente, parte la acción en momentos y no inventa hechos nuevos. Si el texto trae tiempos `00:00–00:04`, se respetan. Confirmar guarda esa dirección. Si cambian la duración o los fotogramas, queda desactualizada y no se pisa una dirección ya confirmada.
+
+La previsualización recorre los momentos. No es un montaje: no hay pistas, cortes ni posproducción. Un plano de más de 8 s queda anotado en segmentos para la Fase 9; el plano sigue siendo uno. El proveedor solo puede interpretar esos tiempos en el prompt, y la interfaz lo dice. No se genera vídeo ni se gastan créditos. El montaje sigue en Video Editor.
+
+### Fase 9 — Vídeo fiel al plan, y lotes que se pueden parar
 
 ### Fase 9 — Vídeo fiel al plan, y lotes que se pueden parar
 
@@ -855,3 +859,5 @@ El cierre previo a la Fase 8 recorta en local las viñetas de cada hoja de story
 La primera generación real de un fotograma de Lara salió como fotografía de una persona porque el prompt enviaba el preset inicial Naturalista / Realista y no exigía las imágenes del universo. Ese preset ya no se manda al modelo. Una imagen visible en Cine cuenta como archivo cuando se puede firmar su clave de almacenamiento; si no se puede, la generación se detiene antes de la llamada de pago. Un personaje que solo es el punto de vista no entra en cuadro. Una fachada no se usa como decorado de una oficina. Un fotograma no aprobado no sirve de continuidad. Preparar el storyboard no genera imágenes.
 
 La capa de presentación del 25 nov 2026 deja de mostrar Individual como acción suelta, unifica el arranque vacío en tres caminos y presenta las propuestas de guion como tarjetas. Los recursos pendientes se abren con Resolver. La tira de planos reserva altura dentro de la vista de dirección. No es una validación del lienzo autenticado. La Fase 8 no empieza.
+
+La Fase 8 autorizada después de ese cierre no es el animatic de montaje. Es la dirección de movimiento dentro del plano: secuenciador, instrucción en lenguaje natural, cámara ya leída del guion, segmentos de más de 8 s anotados para más adelante y una previsualización de los momentos. Preparar movimiento no llama al proveedor. Confirmar no genera vídeo. La Fase 9, que sí generaría las tomas, no está empezada. Generar un fotograma de control nuevo sigue siendo la generación de storyboard ya existente, con su confirmación de coste; esta fase no añade otra llamada.

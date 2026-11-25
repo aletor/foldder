@@ -10,6 +10,7 @@ import {
   type CineLookRef,
   type CineNodeData,
   type CineProp,
+  type CineMotionDirection,
   type CineScene,
   type CineVisualDirection,
 } from "../cine-types";
@@ -20,6 +21,8 @@ import { placeLooksExterior, rankLocations, shotReadsInterior } from "../cine-sh
 import { planChapterStoryboard, storyboardCostLabel, storyboardDecisions, storyboardExportShots, storyboardJobs, type StoryboardJob } from "../cine-storyboard";
 import { storyboardPdf, storyboardZip } from "../cine-storyboard-export";
 import { CineGlyph, CineIconButton, CineMenu, CineModal, CineSectionHead } from "./CineDesign";
+import { CineMotionPanel } from "./CineMotionPanel";
+import { prepareSceneMotion } from "../cine-motion";
 
 type Need = "place" | "reference" | "generate" | "review" | "approved" | "generating" | "error";
 type PickerKind = "place" | "character" | "prop";
@@ -136,7 +139,7 @@ export function CinematicStoryboard({
   looks?: CineLookRef[];
   onConfirmDirection?: () => void;
   onAssignLocation?: (sceneId: string, locationId: string) => void;
-  onUpdateShot?: (sceneId: string, patch: { characters?: string[]; backgroundId?: string; propIds?: string[]; placeLocked?: boolean; castLocked?: boolean }) => void;
+  onUpdateShot?: (sceneId: string, patch: { characters?: string[]; backgroundId?: string; propIds?: string[]; placeLocked?: boolean; castLocked?: boolean; motion?: CineMotionDirection }) => void;
   onApplyPlace?: (sceneIds: string[], locationId: string) => void;
   onRenameResource?: (kind: "character" | "location" | "prop", id: string, patch: { name?: string; type?: CineBackground["type"] }) => void;
   props?: CineProp[];
@@ -295,6 +298,7 @@ export function CinematicStoryboard({
                   </button>
                 ))}
               </div>
+              {onUpdateShot ? <CineMotionPanel scene={scene} onChange={(sceneId, motion) => { if (motion) onUpdateShot(sceneId, { motion }); }} /> : null}
               {hold ? <p className="note">{hold}</p> : null}
               {message && message !== hold ? <p className="note">{message}</p> : null}
               <button type="button" className="primary" disabled={Boolean(generatingTarget)} onClick={() => {
@@ -353,6 +357,7 @@ export function CinematicStoryboard({
             </CineIconButton>
             <CineMenu label="Más acciones">
               <button type="button" onClick={() => onPrepare?.()}>Preparar storyboard</button>
+              <button type="button" onClick={() => visible.forEach((item) => { const next = prepareSceneMotion(item); if (next.motion) onUpdateShot?.(item.id, { motion: next.motion }); })}>Preparar movimiento</button>
               <button type="button" onClick={() => void download("compact")}>Exportar PDF</button>
               <button type="button" onClick={() => void download("detailed")}>Exportar PDF plano</button>
               <button type="button" onClick={() => void download("zip")}>Exportar ZIP</button>

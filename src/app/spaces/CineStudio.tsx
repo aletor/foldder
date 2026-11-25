@@ -2155,6 +2155,7 @@ export function CineStudio({
                   ...(patch.characters ? { characters: patch.characters } : {}),
                   ...(patch.backgroundId ? { backgroundId: patch.backgroundId } : {}),
                   ...(patch.propIds ? { propIds: patch.propIds } : {}),
+                  ...(patch.motion ? { motion: patch.motion } : {}),
                   document: patch.placeLocked || patch.castLocked ? { ...scene.document, ...(patch.placeLocked ? { placeLocked: true } : {}), ...(patch.castLocked ? { castLocked: true } : {}) } : scene.document,
                 } : scene),
               }))}
