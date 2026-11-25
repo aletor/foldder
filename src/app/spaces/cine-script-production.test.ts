@@ -110,6 +110,12 @@ describe("production PDF", () => {
     expect(plan.doubts.join(" ")).toMatch(/interrogantes/);
     expect(plan.shots.every((shot) => !shot.references.some((pick) => pick.entityId === "xose"))).toBe(true);
     expect(plan.shots[0]?.references.some((pick) => pick.label === "Esquema original" && pick.required === false)).toBe(true);
+    const again = installSelectedProposals(prepared, document, keys);
+    const kept = again.chapters?.[0];
+    expect(kept?.approvals.planning).toBe("approved");
+    expect(kept?.scenes.map((scene) => scene.durationSeconds)).toEqual([6, 6, 6, 12, 10, 8, 5, 7]);
+    expect(kept?.scenes.map((scene) => scene.compositionPanel?.shotNumber)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+    expect(kept?.scenes.every((scene) => !scene.frames.single?.approvedImageAssetId)).toBe(true);
   });
 
   it("does not invent a scene when the text is not a script", () => {

@@ -697,7 +697,16 @@ export function installSelectedProposals(data: CineNodeData, document: CineScrip
     const sourceName = `${document.name || "Guion"} · ${proposal.title}`;
     const duplicate = next.chapters?.find((chapter) => chapter.script.sourceName === sourceName);
     let chapterId = "";
-    if (duplicate?.approvals.planning === "approved") continue;
+    if (duplicate?.approvals.planning === "approved") {
+      const panels = (document.compositionPanels ?? []).filter((panel) => panel.page === proposal.storyboardPage);
+      if (panels.length) {
+        next = replaceChapter(next, duplicate.id, (chapter) => ({
+          ...chapter,
+          scenes: attachCompositionPanels(chapter.scenes, panels),
+        }));
+      }
+      continue;
+    }
     if (duplicate) chapterId = duplicate.id;
     else if (host && next.chapters?.some((chapter) => chapter.id === host && chapter.approvals.planning !== "approved")) {
       chapterId = host;
