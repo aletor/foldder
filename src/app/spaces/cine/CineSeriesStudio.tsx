@@ -32,6 +32,7 @@ import { CineUniverseImportReview } from "./CineUniverseImportReview";
 import { readUniverseFiles } from "./cine-universe-files";
 import { proposeUniverseImport, type UniverseExtractImage } from "../cine-universe-import";
 import { applyUniverseVision, itemWasAnalyzed, planUniverseVisionBatches, universeVisionBody, universeVisionCandidates, universeVisionScope, UNIVERSE_VISION_ROUTE } from "../cine-universe-vision";
+import { CineGlyph, CineIconButton, CineMenu, CineModal, CineProgress } from "./CineDesign";
 
 type Screen = "home" | "direction" | "characters" | "locations" | "props" | "voices" | "references" | "chapter" | "import";
 type ChapterSurface = "script" | "storyboard" | "video";
@@ -69,20 +70,6 @@ function sceneStill(scene?: CineScene) {
   if (!scene) return undefined;
   const role = scene.framesMode === "start_end" ? "start" : "single";
   return srcOf(getEffectiveCineFrameAsset(scene.frames[role]));
-}
-
-function Icon({ name }: { name: "menu" | "close" | "more" | "home" | "eye" | "user" | "place" | "box" | "wave" | "grid" }) {
-  const common = { width: 15, height: 15, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.2 };
-  if (name === "menu") return <svg {...common}><path d="M2 4h12M2 8h12M2 12h12" /></svg>;
-  if (name === "close") return <svg {...common}><path d="M4 4l8 8M12 4l-8 8" /></svg>;
-  if (name === "more") return <svg {...common}><path d="M3 8h.01M8 8h.01M13 8h.01" strokeWidth="2" /></svg>;
-  if (name === "home") return <svg {...common}><path d="M2 7l6-4 6 4v6H2z" /></svg>;
-  if (name === "eye") return <svg {...common}><path d="M1 8s3-4 7-4 7 4 7 4-3 4-7 4-7-4-7-4z" /><circle cx="8" cy="8" r="2" /></svg>;
-  if (name === "user") return <svg {...common}><circle cx="8" cy="6" r="2.2" /><path d="M3.5 13c.6-2 2.2-3 4.5-3s3.9 1 4.5 3" /></svg>;
-  if (name === "place") return <svg {...common}><path d="M8 14s4-3.4 4-7a4 4 0 1 0-8 0c0 3.6 4 7 4 7z" /><circle cx="8" cy="7" r="1.2" /></svg>;
-  if (name === "box") return <svg {...common}><path d="M2 5l6-3 6 3-6 3zM2 5v6l6 3 6-3V5" /></svg>;
-  if (name === "wave") return <svg {...common}><path d="M2 8h2l1.5-3 2 6 2-4 1.5 1H14" /></svg>;
-  return <svg {...common}><path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z" /></svg>;
 }
 
 export function CineSeriesStudio({
@@ -124,6 +111,7 @@ export function CineSeriesStudio({
   const [visionStatus, setVisionStatus] = useState("");
   const [completeOpen, setCompleteOpen] = useState(false);
   const universeFileRef = useRef<HTMLInputElement>(null);
+  const coverFileRef = useRef<HTMLInputElement>(null);
   const dataRef = useRef(data);
   dataRef.current = data;
   const issues = productionIssues(data);
@@ -348,32 +336,31 @@ export function CineSeriesStudio({
   return (
     <div className="cine-ux" data-foldder-studio-panel data-foldder-cine-studio data-cine-series-studio role="dialog" aria-modal="true" aria-label="Cine serie">
       <header className="top">
-        <button type="button" className="icon" aria-label={navOpen ? "Plegar navegación" : "Mostrar navegación"} onClick={() => setNavOpen((value) => !value)}><Icon name="menu" /></button>
+        <CineIconButton label={navOpen ? "Plegar navegación" : "Mostrar navegación"} onClick={() => setNavOpen((value) => !value)}><CineGlyph name="menu" /></CineIconButton>
         <span className="mark">Cine</span>
         <input data-cine-series-title aria-label="Nombre de la serie" value={seriesTitle} onChange={(event) => setSeriesTitle(event.target.value)} onBlur={commitSeriesTitle} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
         <span className="spacer" />
-        <span className="note" data-cine-save-state>{saveLabel}</span>
+        {saveLabel ? <span className="note" data-cine-save-state>{saveLabel}</span> : <span className="is-hidden" data-cine-save-state />}
         {reversible ? (
-          <details className="prod-menu">
-            <summary aria-label="Menú de producción">Producción</summary>
+          <CineMenu label="Menú de producción">
             <button type="button" data-cine-revert onClick={() => setRevertOpen(true)}>Convertir en producción individual</button>
-          </details>
+          </CineMenu>
         ) : null}
-        <button type="button" className="icon" aria-label="Cerrar estudio" onClick={onClose}><Icon name="close" /></button>
+        <CineIconButton label="Cerrar estudio" onClick={onClose}><CineGlyph name="close" /></CineIconButton>
       </header>
       <div className="body">
         {navOpen ? (
           <nav className="nav" aria-label="Cine">
             <div className="nav-fixed">
               <p>Producción</p>
-              <button type="button" className={screen === "home" ? "on" : ""} onClick={() => setScreen("home")}><Icon name="home" />Resumen</button>
+              <button type="button" className={screen === "home" ? "on" : ""} onClick={() => setScreen("home")}><CineGlyph name="home" />Resumen</button>
               <p>Universo</p>
-              <button type="button" className={screen === "direction" ? "on" : ""} onClick={() => setScreen("direction")}><Icon name="eye" />Dirección artística</button>
-              <button type="button" data-cine-universe-section="characters" className={screen === "characters" ? "on" : ""} onClick={() => setScreen("characters")}><Icon name="user" />Personajes</button>
-              <button type="button" data-cine-universe-section="locations" className={screen === "locations" ? "on" : ""} onClick={() => setScreen("locations")}><Icon name="place" />Localizaciones</button>
-              <button type="button" data-cine-universe-section="props" className={screen === "props" ? "on" : ""} onClick={() => setScreen("props")}><Icon name="box" />Atrezo</button>
-              <button type="button" data-cine-universe-section="voices" className={screen === "voices" ? "on" : ""} onClick={() => setScreen("voices")}><Icon name="wave" />Voces</button>
-              <button type="button" data-cine-universe-section="references" className={screen === "references" ? "on" : ""} onClick={() => setScreen("references")}><Icon name="grid" />Referencias</button>
+              <button type="button" className={screen === "direction" ? "on" : ""} onClick={() => setScreen("direction")}><CineGlyph name="eye" />Dirección artística</button>
+              <button type="button" data-cine-universe-section="characters" className={screen === "characters" ? "on" : ""} onClick={() => setScreen("characters")}><CineGlyph name="user" />Personajes</button>
+              <button type="button" data-cine-universe-section="locations" className={screen === "locations" ? "on" : ""} onClick={() => setScreen("locations")}><CineGlyph name="place" />Localizaciones</button>
+              <button type="button" data-cine-universe-section="props" className={screen === "props" ? "on" : ""} onClick={() => setScreen("props")}><CineGlyph name="box" />Atrezo</button>
+              <button type="button" data-cine-universe-section="voices" className={screen === "voices" ? "on" : ""} onClick={() => setScreen("voices")}><CineGlyph name="wave" />Voces</button>
+              <button type="button" data-cine-universe-section="references" className={screen === "references" ? "on" : ""} onClick={() => setScreen("references")}><CineGlyph name="grid" />Referencias</button>
               <p>Capítulos</p>
             </div>
             <div className="chapters" data-cine-chapter-list>
@@ -390,87 +377,98 @@ export function CineSeriesStudio({
         ) : null}
         <main className="stage">
           {screen === "home" ? (
-            <section className="home">
+            <section className="home" data-cine-block={chapters.length || counts.characters ? "home" : "empty"}>
               {scriptOffer ? (
-                <ScriptProposalPicker document={scriptOffer} onConfirm={(keys) => {
-                  onChange(installSelectedProposals(data, scriptOffer, keys));
-                  setScriptOffer(null);
-                  setScreen("chapter");
-                  setChapterSurface("script");
-                }} />
+                <div className="cine-offer">
+                  <ScriptProposalPicker document={scriptOffer} onConfirm={(keys) => {
+                    onChange(installSelectedProposals(data, scriptOffer, keys));
+                    setScriptOffer(null);
+                    setScreen("chapter");
+                    setChapterSurface("script");
+                  }} />
+                </div>
               ) : null}
               {!chapters.length && counts.characters === 0 ? (
-                <div className="welcome">
-                  <h1>¿Cómo quieres empezar?</h1>
-                  <p className="note">Cine distingue el documento al leerlo. No hace falta elegir el importador interno.</p>
-                  <div className="start-paths">
-                    <button type="button" className="primary" onClick={() => scriptFileRef.current?.click()}>Importar un documento</button>
-                    <button type="button" onClick={openUniverseFile}>Añadir imágenes</button>
-                    <button type="button" onClick={() => { onChange(createCineChapter(data)); setScreen("chapter"); setChapterSurface("script"); }}>Empezar desde cero</button>
+                <div className="cine-empty">
+                  <p className="kicker">Nueva serie</p>
+                  <h1>{seriesTitle || "Serie"}</h1>
+                  <p className="cine-empty-lead">Importa el documento de producción. Cine separa los capítulos, el reparto y los escenarios.</p>
+                  <button type="button" className="primary" onClick={() => scriptFileRef.current?.click()}>Importar un documento</button>
+                  <div className="cine-empty-secondary">
+                    <button type="button" className="text-btn" onClick={openUniverseFile}>Añadir imágenes</button>
+                    <button type="button" className="text-btn" onClick={() => { onChange(createCineChapter(data)); setScreen("chapter"); setChapterSurface("script"); }}>Empezar desde cero</button>
                   </div>
                   {pendingImport ? <button type="button" className="text-btn" onClick={() => setScreen("import")}>Revisar universo</button> : null}
                   {pendingItems.length && !pendingImport ? <button type="button" className="text-btn" disabled={analyzingVision} onClick={() => setCompleteOpen(true)}>Completar análisis del universo</button> : null}
-                  {readingImport ? <p className="note">Leyendo el documento. No se genera ninguna imagen.</p> : null}
+                  {readingImport ? <CineProgress>Leyendo el documento. No se genera ninguna imagen.</CineProgress> : null}
                   {importError ? <p className="note">{importError}</p> : null}
                 </div>
               ) : (
                 <>
-                  <button type="button" className="hero" onClick={() => { const id = active?.id || chapters[0]?.id; if (id) openChapter(id); }}>
-                    {cover ? <img src={cover} alt="" /> : <span className="bare-hero">Sin imagen de portada</span>}
-                    <span className="hero-copy">
+                  <div className="cine-cover">
+                    <div className="cine-cover-copy">
                       <p className="kicker">Serie · {data.universe?.visualDirection?.aspectRatio || data.visualDirection.aspectRatio}</p>
                       <h1>{seriesTitle || "Serie"}</h1>
-                      <p>{data.seriesDescription || `${plural(counts.characters, "personaje", "personajes")} · ${plural(counts.locations, "localización", "localizaciones")} · ${plural(counts.props, "objeto", "objetos")} · ${plural(chapters.length, "capítulo", "capítulos")}`}</p>
-                      {chapters[0] ? <span className="primary">Continuar producción</span> : null}
-                    </span>
-                  </button>
-                  <div className="chapter-row">
+                      <input
+                        className="cine-lead-edit"
+                        aria-label="Descripción de la producción"
+                        placeholder={`${plural(counts.characters, "personaje", "personajes")} · ${plural(counts.locations, "localización", "localizaciones")} · ${plural(chapters.length, "capítulo", "capítulos")}`}
+                        value={seriesDescription}
+                        onChange={(event) => setSeriesDescription(event.target.value)}
+                        onBlur={() => { if ((data.seriesDescription || "") !== seriesDescription.trim()) onChange({ ...data, seriesDescription: seriesDescription.trim() }); }}
+                      />
+                      <div className="cine-cover-actions">
+                        {chapters[0] ? (
+                          <button type="button" className="primary" onClick={() => { const id = active?.id || chapters[0]?.id; if (id) openChapter(id); }}>Continuar producción</button>
+                        ) : (
+                          <button type="button" className="primary" onClick={() => scriptFileRef.current?.click()}>Importar un documento</button>
+                        )}
+                        <CineMenu label="Más acciones">
+                          <button type="button" onClick={() => coverFileRef.current?.click()}>Cambiar portada</button>
+                          <button type="button" onClick={() => scriptFileRef.current?.click()}>Importar un documento</button>
+                          <button type="button" onClick={openUniverseFile}>Añadir imágenes</button>
+                          {pendingImport ? <button type="button" onClick={() => setScreen("import")}>Revisar universo</button> : null}
+                          {pendingItems.length && !pendingImport ? <button type="button" disabled={analyzingVision} onClick={() => setCompleteOpen(true)}>Completar análisis</button> : null}
+                        </CineMenu>
+                      </div>
+                      {issues.length ? (
+                        <details className="cine-pending">
+                          <summary>{plural(Math.min(issues.length, 8), "pendiente", "pendientes")}</summary>
+                          {issues.slice(0, 8).map((issue) => (
+                            <button type="button" key={issue.id} className="text-btn" onClick={() => {
+                              if ((issue.surface === "script" || issue.surface === "storyboard") && issue.chapterId) {
+                                if (readActiveCineChapter(data)?.id !== issue.chapterId) onChange(selectCineChapter(data, issue.chapterId));
+                                setChapterSurface(issue.surface);
+                                setScreen("chapter");
+                                return;
+                              }
+                              if (issue.surface === "characters" || issue.surface === "locations" || issue.surface === "props") setScreen(issue.surface);
+                            }}>{issue.text}</button>
+                          ))}
+                        </details>
+                      ) : null}
+                      {readingImport ? <CineProgress>Leyendo el documento. No se genera ninguna imagen.</CineProgress> : null}
+                      {importError ? <p className="note">{importError}</p> : null}
+                    </div>
+                    <button type="button" className="cine-cover-still" aria-label="Portada" onClick={() => { const id = active?.id || chapters[0]?.id; if (id) openChapter(id); }}>
+                      {cover ? <img src={cover} alt="" /> : <span className="cine-cover-bare">Sin portada</span>}
+                    </button>
+                  </div>
+                  <div className="cine-rail">
                     {chapters.map((chapter) => {
                       const progress = chapterProgress(chapter);
                       const still = sceneStill(chapter.scenes[0]);
                       return (
-                        <button type="button" key={chapter.id} className={still ? "tile" : "tile bare"} onClick={() => openChapter(chapter.id)}>
-                          {still ? <img src={still} alt="" /> : <span className="bare-face">Sin imagen</span>}
-                          <span><b>{String(chapter.order).padStart(2, "0")}</b><strong>{chapter.title}</strong><em>{progress.shots ? `${progress.duration} s · ${chapterPhaseLabel(chapter)}` : chapterPhaseLabel(chapter)}</em></span>
+                        <button type="button" key={chapter.id} className="cine-chapter" onClick={() => openChapter(chapter.id)}>
+                          <span className="cine-chapter-still">{still ? <img src={still} alt="" /> : <b>{String(chapter.order).padStart(2, "0")}</b>}</span>
+                          <span className="cine-chapter-meta">
+                            {still ? <i>{String(chapter.order).padStart(2, "0")}</i> : null}
+                            <strong>{chapter.title}</strong>
+                            <em>{progress.shots ? `${progress.duration} s · ${chapterPhaseLabel(chapter)}` : chapterPhaseLabel(chapter)}</em>
+                          </span>
                         </button>
                       );
                     })}
-                  </div>
-                  <label className="note">Descripción
-                    <input aria-label="Descripción de la producción" value={seriesDescription} onChange={(event) => setSeriesDescription(event.target.value)} onBlur={() => { if ((data.seriesDescription || "") !== seriesDescription.trim()) onChange({ ...data, seriesDescription: seriesDescription.trim() }); }} style={{ display: "block", width: "min(640px, 100%)", background: "transparent", border: 0, borderBottom: "1px solid #252525" }} />
-                  </label>
-                  <label className="ghost">Cambiar portada
-                    <input aria-label="Cambiar portada" type="file" accept="image/*" className="is-hidden" onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      event.target.value = "";
-                      if (!file) return;
-                      const reader = new FileReader();
-                      reader.onload = () => onChange({ ...dataRef.current, coverAssetId: String(reader.result || "") });
-                      reader.readAsDataURL(file);
-                    }} />
-                  </label>
-                  {issues.length ? (
-                    <section>
-                      <h2>Pendientes</h2>
-                      {issues.slice(0, 8).map((issue) => (
-                        <button type="button" key={issue.id} className="text-btn" onClick={() => {
-                          if ((issue.surface === "script" || issue.surface === "storyboard") && issue.chapterId) {
-                            if (readActiveCineChapter(data)?.id !== issue.chapterId) onChange(selectCineChapter(data, issue.chapterId));
-                            setChapterSurface(issue.surface);
-                            setScreen("chapter");
-                            return;
-                          }
-                          if (issue.surface === "characters" || issue.surface === "locations" || issue.surface === "props") setScreen(issue.surface);
-                        }}>{issue.tone === "block" ? "Bloqueo" : "Aviso"} · {issue.text}</button>
-                      ))}
-                    </section>
-                  ) : null}
-                  <div className="row">
-                    <button type="button" className="primary" onClick={() => scriptFileRef.current?.click()}>Importar un documento</button>
-                    {pendingItems.length && !pendingImport ? <button type="button" className="ghost" disabled={analyzingVision} onClick={() => setCompleteOpen(true)}>Completar análisis</button> : null}
-                    {pendingImport ? <button type="button" className="ghost" onClick={() => setScreen("import")}>Revisar universo</button> : null}
-                    {readingImport ? <p className="note">Leyendo el documento. No se genera ninguna imagen.</p> : null}
-                    {importError ? <p className="note">{importError}</p> : null}
                   </div>
                 </>
               )}
@@ -526,40 +524,42 @@ export function CineSeriesStudio({
       </div>
       <input ref={universeFileRef} className="is-hidden" type="file" multiple accept="application/pdf,.pdf,.docx,image/*" aria-label="Importar referencias" onChange={(event) => void readUniverseFile(event.target.files)} />
       <input ref={scriptFileRef} className="is-hidden" type="file" multiple accept=".pdf,.docx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp" aria-label="Importar guiones" onChange={(event) => void readScriptFiles(event.target.files)} />
+      <input ref={coverFileRef} className="is-hidden" type="file" accept="image/*" aria-label="Cambiar portada" onChange={(event) => {
+        const file = event.target.files?.[0];
+        event.target.value = "";
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => onChange({ ...dataRef.current, coverAssetId: String(reader.result || "") });
+        reader.readAsDataURL(file);
+      }} />
       {completeOpen ? (
-        <div className="dialog" role="dialog" aria-label="Completar análisis del universo">
-          <article style={{ width: "min(520px, 100%)" }}>
-            <h2>Completar análisis del universo</h2>
-            <p className="note">{pendingScope.covered} recursos pendientes en {pendingScope.calls} {pendingScope.calls === 1 ? "llamada" : "llamadas"} · estimación {pendingScope.usd.toFixed(4)} USD. Las fichas ya leídas no se envían. Si una llamada falla, no se repite.{pendingScope.waiting ? ` ${pendingScope.waiting} quedan fuera de este límite y seguirán pendientes.` : ""}</p>
-            <p>{pendingItems.slice(0, 8).map((item) => item.name).join(", ")}{pendingItems.length > 8 ? ` y ${pendingItems.length - 8} más` : ""}</p>
-            <div className="row">
-              <button type="button" className="ghost" onClick={() => setCompleteOpen(false)}>Cancelar</button>
-              <button type="button" className="primary" onClick={() => void completeUniverse()}>Confirmar análisis</button>
-            </div>
-          </article>
-        </div>
+        <CineModal label="Completar análisis del universo">
+          <h2>Completar análisis del universo</h2>
+          <p className="note">{pendingScope.covered} recursos pendientes en {pendingScope.calls} {pendingScope.calls === 1 ? "llamada" : "llamadas"} · estimación {pendingScope.usd.toFixed(4)} USD. Las fichas ya leídas no se envían. Si una llamada falla, no se repite.{pendingScope.waiting ? ` ${pendingScope.waiting} quedan fuera de este límite y seguirán pendientes.` : ""}</p>
+          <p>{pendingItems.slice(0, 8).map((item) => item.name).join(", ")}{pendingItems.length > 8 ? ` y ${pendingItems.length - 8} más` : ""}</p>
+          <div className="row">
+            <button type="button" className="ghost" onClick={() => setCompleteOpen(false)}>Cancelar</button>
+            <button type="button" className="primary" onClick={() => void completeUniverse()}>Confirmar análisis</button>
+          </div>
+        </CineModal>
       ) : null}
       {deleteChapterId ? (
-        <div className="dialog" role="alertdialog" aria-label="Eliminar capítulo">
-          <article>
-            <p>Se elimina este capítulo. El universo y el material de los demás capítulos se quedan.</p>
-            <div className="row">
-              <button type="button" className="ghost" onClick={() => setDeleteChapterId(null)}>Cancelar</button>
-              <button type="button" className="primary" onClick={() => { onChange(deleteCineChapter(data, deleteChapterId)); setDeleteChapterId(null); }}>Eliminar</button>
-            </div>
-          </article>
-        </div>
+        <CineModal role="alertdialog" label="Eliminar capítulo">
+          <p>Se elimina este capítulo. El universo y el material de los demás capítulos se quedan.</p>
+          <div className="row">
+            <button type="button" className="ghost" onClick={() => setDeleteChapterId(null)}>Cancelar</button>
+            <button type="button" className="primary" onClick={() => { onChange(deleteCineChapter(data, deleteChapterId)); setDeleteChapterId(null); }}>Eliminar</button>
+          </div>
+        </CineModal>
       ) : null}
       {revertOpen ? (
-        <div className="dialog" role="alertdialog" aria-label="Volver a producción individual">
-          <article>
-            <p>Esta serie vuelve a ser una producción individual. El universo y el capítulo de la copia se retiran. Los medios se quedan.</p>
-            <div className="row">
-              <button type="button" className="ghost" data-cine-revert-cancel onClick={() => setRevertOpen(false)}>Cancelar</button>
-              <button type="button" className="primary" data-cine-revert-confirm onClick={() => { setRevertOpen(false); onChange(revertCineSeriesToIndividual(data)); }}>Volver</button>
-            </div>
-          </article>
-        </div>
+        <CineModal role="alertdialog" label="Volver a producción individual">
+          <p>Esta serie vuelve a ser una producción individual. El universo y el capítulo de la copia se retiran. Los medios se quedan.</p>
+          <div className="row">
+            <button type="button" className="ghost" data-cine-revert-cancel onClick={() => setRevertOpen(false)}>Cancelar</button>
+            <button type="button" className="primary" data-cine-revert-confirm onClick={() => { setRevertOpen(false); onChange(revertCineSeriesToIndividual(data)); }}>Volver</button>
+          </div>
+        </CineModal>
       ) : null}
     </div>
   );

@@ -1,7 +1,8 @@
 "use client";
 
 import React from "react";
-import { FoldderStudioHeader } from "../FoldderStudioHeader";
+import "./cine-cinematic.css";
+import { CineGlyph, CineIconButton } from "./CineDesign";
 
 export function CineProductionChoice({
   onIndividual,
@@ -18,33 +19,28 @@ export function CineProductionChoice({
       data-foldder-studio-panel
       data-foldder-cine-studio
       data-cine-production-choice
+      data-cine-block="choice"
       role="dialog"
       aria-modal="true"
       aria-label="Tipo de producción"
       style={{ ["--foldder-studio-accent" as string]: "#de323f" }}
     >
-      <FoldderStudioHeader
-        nodeType="cine"
-        nodeLabel="Cine"
-        subtitle="Nueva producción"
-        onClose={onCancel}
-        closeLabel="Cancelar"
-      />
-      <main className="stage choice-stage">
-        <p className="kicker">Cine</p>
-        <h1>¿Qué vas a producir?</h1>
-        <div className="choice-grid">
-          <button type="button" data-cine-choice-individual onClick={onIndividual}>
-            <span className="choice-mark" aria-hidden>I</span>
-            <strong>Producción individual</strong>
-            <span>Una película, un anuncio, un cortometraje o una pieza independiente.</span>
-          </button>
-          <button type="button" data-cine-choice-series onClick={onSeries}>
-            <span className="choice-mark" aria-hidden>S</span>
-            <strong>Serie</strong>
-            <span>Varios capítulos que comparten personajes, escenarios y dirección artística.</span>
-          </button>
-        </div>
+      <header className="top">
+        <span className="mark">Cine</span>
+        <span className="spacer" />
+        <CineIconButton label="Cancelar" onClick={onCancel}><CineGlyph name="close" /></CineIconButton>
+      </header>
+      <main className="choice-split">
+        <button type="button" data-cine-choice-individual aria-label="Producción individual" onClick={onIndividual}>
+          <span className="kicker">Producción</span>
+          <strong>Individual</strong>
+          <span>Una película, un anuncio o un cortometraje. Un solo relato, de principio a fin.</span>
+        </button>
+        <button type="button" data-cine-choice-series aria-label="Serie" onClick={onSeries}>
+          <span className="kicker">Producción</span>
+          <strong>Serie</strong>
+          <span>Varios capítulos con el mismo reparto, los mismos escenarios y una dirección artística.</span>
+        </button>
       </main>
     </div>
   );
